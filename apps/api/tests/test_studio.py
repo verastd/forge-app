@@ -295,3 +295,119 @@ def test_malformed_or_expired_authority_fails_closed(patch):
     with pytest.raises(ApiError) as failure:
         host.decision(proof(**patch), "context")
     assert failure.value.status_code == 503
+
+
+def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatch):
+    from forge_api.services.errors import ApiError
+
+    owner, _ = setup
+    route = job(client, owner)
+    data = client.get(route, headers=owner).json()
+    request = finalize_body(data)
+    data["signedReceipt"] = client.post(route + "/finalize", headers=owner, json=request).json()
+    receipt = data["signedReceipt"]["receipt"]
+    manifest = data["signedManifest"]["manifest"]
+    content = b"<p>Hello</p>"
+    artifact = inventory({"index.html": content.decode()})["files"][0]
+    output = {"type": "forge.validator.artifact-inventory.v1", "files": [artifact]}
+    candidate = {
+        "entry": "index.html",
+        "pluginId": "local-plugin",
+        "mediaType": "text/html; charset=utf-8",
+        "artifactDigest": artifact["digest"],
+        "inventory": output,
+        "inventoryDigest": doc_hash(output),
+    }
+    signer = Ed25519PrivateKey.generate()
+    public = base64.b64encode(signer.public_key().public_bytes_raw()).decode()
+    monkeypatch.setenv("FORGE_VALIDATOR_PUBLIC_KEY", public)
+    monkeypatch.setenv("FORGE_VALIDATOR_ISSUER", "test-worker")
+    monkeypatch.setenv("FORGE_VALIDATOR_KEY_ID", "k1")
+    monkeypatch.setenv("FORGE_STUDIO_PLUGIN_ID", "local-plugin")
+    body = {
+        **{
+            k: receipt[k]
+            for k in (
+                "receiptId",
+                "submissionId",
+                "submittedBy",
+                "propertyId",
+                "ownershipEpoch",
+                "submissionDigest",
+            )
+        },
+        **{
+            k: receipt["submission"][k]
+            for k in ("tenantId", "jobId", "projectId", "manifestDigest")
+        },
+        "type": "forge.validator.result.v1",
+        "schemaVersion": "1.0",
+        "issuer": "test-worker",
+        "keyId": "k1",
+        "attempt": 1,
+        "runId": "run-test",
+        "receiptDigest": data["signedReceipt"]["receiptDigest"],
+        "pins": {k: manifest[k] for k in validator.PINS},
+        "capabilities": [],
+        "sourceInventoryDigest": data["inventoryDigest"],
+        "profileImplementationDigest": receipt["validationProfileDigest"],
+        "status": "passed",
+        "checks": dict.fromkeys(
+            ["studioSeal", "sourceInventory", "pinnedPolicy", "greetingBuild"], "passed"
+        ),
+        "candidate": candidate,
+        "diagnostics": [],
+    }
+
+    def sign(result):
+        return {
+            "result": result,
+            "resultDigest": doc_hash(result),
+            "signature": base64.urlsafe_b64encode(signer.sign(canonical(result)))
+            .decode()
+            .rstrip("="),
+        }
+
+    envelope = sign(body)
+    with pytest.raises(ApiError):
+        validator.verify(data, sign({**body, "jobId": "another-job"}))
+    with pytest.raises(ApiError):
+        validator.verify(data, {**envelope, "result": {**body, "runId": "changed"}})
+    assert validator.verify(data, envelope)["artifactDigest"] == candidate["artifactDigest"]
+    rejected = {k: v for k, v in body.items() if k != "candidate"}
+    rejected.update(status="rejected", diagnostics=[{"message": "Fix the label"}])
+    assert validator.verify(data, sign(rejected)) == {
+        "status": "rejected",
+        "diagnostics": [{"message": "Fix the label"}],
+    }
+    monkeypatch.setenv("FORGE_VALIDATOR_ORIGIN", "https://validator.example")
+    monkeypatch.setattr(host, "post_json", lambda *args: envelope)
+    validator.tick()
+    assert client.get(route, headers=owner).json()["job"]["state"] == "preview_requested"
+    assert get_state_db().query_one("SELECT complete FROM studio_outbox")["complete"] == 1
+
+
+def test_private_host_transport(monkeypatch):
+    import httpx
+
+    from forge_api.services.errors import ApiError
+
+    monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", "https://parcel.example")
+    monkeypatch.setenv("FORGE_STUDIO_HOST_TOKEN", "a" * 48)
+
+    def response(status):
+        def post(url, **kwargs):
+            assert url == "https://parcel.example/api/forge/studio/redeem"
+            assert kwargs["headers"] == {"Authorization": "Bearer " + "a" * 48}
+            assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+            return httpx.Response(status, json=proof(), request=httpx.Request("POST", url))
+
+        return post
+
+    monkeypatch.setattr(host.httpx, "post", response(200))
+    assert host.redeem(CODE)["blklot"] == "7247028"
+    for status, expected in ((302, 503), (401, 503), (403, 403), (503, 503)):
+        monkeypatch.setattr(host.httpx, "post", response(status))
+        with pytest.raises(ApiError) as error:
+            host.redeem(CODE)
+        assert error.value.status_code == expected
