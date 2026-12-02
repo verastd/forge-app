@@ -89,6 +89,7 @@ const RULES: ReadonlySet<string> = new Set(['tier_too_low', 'claim_rate_limit'])
 const CHECKED_STAGES: ReadonlySet<BridgeStage> = new Set(['in_checks', 'in_review', 'shipping', 'shipped']);
 
 interface Lease {
+  leaseId?: number;
   leaseEndsAt: string;
   leaseHours: number;
   /** The claim only happened on this screen (the practice app). */
@@ -128,6 +129,8 @@ export function TaskView({
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [loading, setLoading] = useState(validTask);
   const [failed, setFailed] = useState(false);
+  const [archive, setArchive] = useState<BridgeStatus | null>(null);
+  const [failureCode, setFailureCode] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [lease, setLease] = useState<Lease | null>(null);
   const [takenBy, setTakenBy] = useState<string | null>(null);
@@ -189,6 +192,8 @@ export function TaskView({
     let cancelled = false;
     setLoading(true);
     setFailed(false);
+    setArchive(null);
+    setFailureCode(null);
     void fetchTaskDetail(taskId, identified)
       .then((result) => {
         if (cancelled) {
@@ -212,7 +217,7 @@ export function TaskView({
         }
         setLoading(false);
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         // Live: no task, no Claim button. Offering one against a task we could
         // not read would hand out a lease nobody is holding.
         if (cancelled) {
@@ -221,7 +226,14 @@ export function TaskView({
         setDetail(null);
         // A task the API doesn't have (any more) is an answer, not a hiccup:
         // the not-found view, with no "Try again" that can never work.
-        setFailed(errorCode(error) !== 'task_not_found');
+        const code = errorCode(error);
+        if (['claim_reconciliation_required', 'task_not_found', 'task_unlinked', 'already_shipped'].includes(code)) {
+          const history = await fetchStatus(taskId, identified).catch(() => null);
+          if (cancelled) return;
+          if (history?.data.archived) setArchive(history.data);
+        }
+        setFailureCode(code);
+        setFailed(code !== 'task_not_found');
         setLoading(false);
       });
     return () => {
@@ -411,7 +423,7 @@ export function TaskView({
     void claimTask(taskId)
       .then((result) => {
         focusHandoff.current = true;
-        setLease({ leaseEndsAt: result.data.leaseEndsAt, leaseHours: result.data.leaseHours, practice: result.degraded });
+        setLease({ leaseId: result.data.leaseId, leaseEndsAt: result.data.leaseEndsAt, leaseHours: result.data.leaseHours, practice: result.degraded });
         setTakenBy(null);
         setLost(false);
         toast.push(
@@ -446,7 +458,7 @@ export function TaskView({
 
   const onRelease = useCallback(async (): Promise<boolean> => {
     try {
-      const result = await releaseTask(taskId);
+      const result = await releaseTask(taskId, lease?.leaseId ?? status?.leaseId);
       setLease(null);
       setStatus(null);
       setStatusFailed(false);
@@ -466,7 +478,7 @@ export function TaskView({
       toast.push(describeTaskError(failureOf(error), taskId), 'danger');
       return false;
     }
-  }, [taskId, toast]);
+  }, [taskId, toast, lease?.leaseId, status?.leaseId]);
 
   /** Read the status again now (after a start, say), rather than at the next poll. */
   const readStatusNow = useCallback(() => {
@@ -512,14 +524,29 @@ export function TaskView({
     );
   }
 
+  if (archive !== null) {
+    return (
+      <main className="page stack">
+        <Link href="/contribute">← All tasks</Link>
+        <h1 className="page-title">Task #{archive.taskId} history</h1>
+        <p>{archive.detail}</p>
+        {archive.prUrl && <a href={archive.prUrl}>View merged pull request</a>}
+        <ol>{archive.events.map((event, i) => (
+          <li key={i}><time dateTime={event.at}>{event.at}</time> {event.message}</li>
+        ))}</ol>
+      </main>
+    );
+  }
+
   if (failed) {
     return (
       <main className="page stack">
         <h1 className="page-title">We can&apos;t open that task just now</h1>
         <div className="card stack" role="alert">
           <p className="muted">
-            The details would not load, so there is nothing here to take on yet. Nothing has been
-            claimed and nothing has been sent.
+            {failureCode === 'task_unlinked' || failureCode === 'claim_reconciliation_required'
+              ? describeTaskError(failureCode, taskId)
+              : 'The details would not load. Try opening this task again.'}
           </p>
           <div className="row">
             <button type="button" className="btn" onClick={retry}>

@@ -359,6 +359,7 @@ export const ClaimRequestSchema = z.object({
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 
 export const ClaimResponseSchema = z.object({
+  leaseId: z.number().int().positive().optional(),
   taskId: z.number().int(),
   claimedBy: z.string(),
   leaseEndsAt: z.string(),
@@ -419,6 +420,8 @@ export const BridgeEventSchema = z.object({
 export type BridgeEvent = z.infer<typeof BridgeEventSchema>;
 
 export const BridgeStatusSchema = z.object({
+  archived: z.boolean().optional(),
+  leaseId: z.number().int().positive().optional(),
   taskId: z.number().int(),
   stage: BridgeStageSchema,
   detail: z.string(),

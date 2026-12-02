@@ -435,6 +435,14 @@
       }
     },
     "BridgeStatus": {
+      "archived": {
+        "type": "boolean",
+        "optional": true
+      },
+      "leaseId": {
+        "type": "integer",
+        "optional": true
+      },
       "taskId": {
         "type": "integer"
       },

@@ -415,10 +415,32 @@ def test_published_tasks_are_numbered_from_10001(floor: Floor) -> None:
     assert [task.id for task in board.list_tasks()] == [48, 49, 50, 51, 52, 10001, 10002]
 
 
-def test_the_default_board_serves_the_fixtures_then_the_published_tasks() -> None:
-    source = bridge_service.get_task_source()
-    assert isinstance(source, CompositeTaskSource)
-    assert [task.id for task in source.list_tasks()] == [48, 49, 50, 51, 52]
+def test_live_publication_requires_one_scope_matched_real_issue(floor: Floor) -> None:
+    floor.hello(ALICE, BOB, CAROL)
+    proposal = floor.passed(ALICE, BOB)
+    assert floor.put_draft(proposal, DRAFT).status_code == 200
+    live = bridge_service.GitHubTaskSource()
+    floor.monkeypatch.setattr(bridge_service, "_source", live)
+    tasks = live._tasks([{
+        "number": 81, "title": "Scoped work", "state": "open",
+        "labels": [{"name": name} for name in (
+            "agent-ready", "status:open", "size:XS", "tier-floor:T0", "bounty:R1",
+            f"forge-proposal:{proposal}",
+        )],
+    }])
+    floor.monkeypatch.setattr(live, "list_tasks", lambda: [])
+    refused(floor.publish(proposal), 409, "proposal_issue_required")
+    floor.monkeypatch.setattr(live, "list_tasks", lambda: tasks * 2)
+    refused(floor.publish(proposal), 409, "proposal_issue_required")
+    assert floor.state(proposal) == "passed"
+    floor.monkeypatch.setattr(live, "list_tasks", lambda: tasks)
+    assert floor.publish(proposal).json()["taskId"] == 81
+    assert floor.state(proposal) == "building"
+    assert PublishedTaskSource(floor.db()).list_tasks() == []
+
+
+def test_the_live_board_reads_governed_github_issues() -> None:
+    assert isinstance(bridge_service.get_task_source(), bridge_service.GitHubTaskSource)
 
 
 # --- shipped ----------------------------------------------------------------------------

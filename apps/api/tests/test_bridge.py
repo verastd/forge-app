@@ -15,7 +15,6 @@ from forge_api.services import flags as flags_service
 from forge_api.services.bridge import (
     DISPATCH_LIMIT,
     FixtureTaskSource,
-    GitHubTaskSource,
     branch_name,
 )
 from forge_api.services.brief import compile_brief
@@ -1199,13 +1198,8 @@ def test_the_committed_tasks_are_the_real_task_specs() -> None:
     assert any(task.tierFloor == "T0" and task.size in ("XS", "S") for task in tasks)
 
 
-def test_the_github_task_source_waits_for_foreman(client: TestClient, env: BridgeEnv) -> None:
-    """Issue text never reaches a brief (mcp H1/H2, B-M8/B-M9, web M7): the fixtures are
-    the only tasks, whatever FORGE_TASK_SOURCE says, and GitHub's issues are never read."""
-    with pytest.raises(NotImplementedError):
-        GitHubTaskSource().list_tasks()
-    with pytest.raises(NotImplementedError):
-        GitHubTaskSource().get_task(31)
+def test_injected_practice_source_stays_isolated(client: TestClient, env: BridgeEnv) -> None:
+    """Only injected sources serve the test fixtures."""
     env.monkeypatch.setenv("FORGE_TASK_SOURCE", "github")
     assert isinstance(bridge_service.get_task_source(), FixtureTaskSource)
     tasks = client.get("/api/bridge/tasks").json()["tasks"]

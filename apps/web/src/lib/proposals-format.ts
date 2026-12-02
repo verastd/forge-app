@@ -683,6 +683,12 @@ export function describeProposalError(
       return `A proposal can be edited at most ${limit ?? 20} times, and this one has been. Withdraw it and bring a new one if it needs more. Nothing changed.`;
     case 'tier_not_open':
       return "Tiers above T0 aren't open yet, so publish it as T0. Nothing changed.";
+    case 'proposal_issue_required':
+      return 'A maintainer must label exactly one open, agent-ready issue in verastd/forge-app with forge-proposal: followed by this proposal number, then publish again.';
+    case 'proposal_issue_mismatch':
+      return 'Match the upstream issue’s size, tier floor and bounty labels to this draft, then publish again.';
+    case 'proposal_issue_in_use':
+      return 'Another proposal already uses this issue. Check the upstream issue mapping.';
     case 'task_title_needs_letters':
       return 'Give the task a title with a letter or a digit from A to Z or 0 to 9: its branch on GitHub is named after it. Nothing was published.';
     case 'house_busy':

@@ -242,6 +242,7 @@ def make_floor(
     origin or path settings from the environment (config/flags.json has proposals on)."""
     for name in FLOOR_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(bridge_service, "_source", FixtureTaskSource(TEST_TASKS))
     monkeypatch.setenv(identity_service.ADMIN_IDS_ENV, ADMIN.sub)
     app.dependency_overrides[members_service.current_time] = clock
     return Floor(client=client, clock=clock, auth=auth_headers, monkeypatch=monkeypatch)

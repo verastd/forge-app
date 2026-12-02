@@ -323,15 +323,17 @@ agent without copy and paste is [ADR-005](adr/ADR-005-agent-handoff.md).
   every route with `{"error": "bridge-disabled"}`, except `GET` and
   `DELETE /api/bridge/me/keys`, so people can still see and remove their
   saved keys.
-- Tasks come from the checked-in fixtures
-  (`apps/api/src/forge_api/fixtures/tasks.json`) and from passed proposals
-  an admin has published (see [The Propose floor](#the-propose-floor)).
-  Published tasks are listed after the fixtures, numbered from 10001, well
-  clear of the fixtures' issue numbers, and labelled `from-proposal`. A
-  published task's text is the admin's: its summary starts as the mover's
-  pitch, and the admin reads and edits it before publishing. Reading tasks
-  from GitHub issues waits for the Foreman claim linkage; until then no
-  issue author's text reaches a brief.
+- The live board reads open issues in `verastd/forge-app` labeled `agent-ready`
+  with `status:open` or `status:claimed`. The Bridge supports XS, S and M work
+  at floors T0–T2. Foreman defaults a missing floor to T0. Contests have a
+  separate submission process. Briefs link to the scoped issue. Issue bodies
+  and comments are never copied into generated instructions.
+- To publish a passed proposal, prepare its scoped issue in that repository and
+  apply `forge-proposal:<proposal number>` to exactly one eligible issue. Set
+  its size, tier floor and bounty to match the saved proposal draft. The
+  admin's Publish button records that real issue number. Ambiguous labels or
+  mismatched terms leave the proposal available for correction. Historical
+  synthetic proposal IDs never become live claims through number coincidence.
 - Not built: FORGE never writes code or pushes a commit, and it acts on
   GitHub only as the contributor, each time on a one-time authorization
   they give by pressing a button, revoked once its one action is done:
@@ -341,13 +343,37 @@ agent without copy and paste is [ADR-005](adr/ADR-005-agent-handoff.md).
   never opens a pull request on its own, for instance because an agent
   reported the work done. There are no webhooks, no notifications about
   tasks (the bell is the Propose floor's) and no automatic retries of a
-  failed start. **Not joined yet:** the Bridge's claims live in FORGE's own
-  database, while Foreman's G0 claim check reads `/claim` leases on GitHub,
-  so once Foreman runs, a Bridge contributor's pull request fails claim
-  linkage until the two are joined, now including the ones FORGE opens in
-  their name with Send for review (G0 closes them and ledgers a strike
-  against their author). The Bridge holds no merge or deploy authority of
-  any kind and never will.
+  failed start.
+- In production Foreman owns the lease used by the website, connector and
+  GitHub commands. The API posts to `/internal/bridge/v1/claims` at the
+  operator's `FORGE_FOREMAN_URL` with `FOREMAN_BRIDGE_TOKEN` (at least 32
+  characters) shared with Foreman. Set these on the API server. Use HTTPS
+  or a loopback HTTP connection to a local Foreman process. The API selects
+  the enrolled repository and the signed-in GitHub user's numeric ID.
+  The UI and connector carry the lease ID when releasing, so a delayed
+  release cannot undo a fresh claim by the same person. Foreman supplies
+  the pull request linked to that generation. The local database holds
+  events and a projection of confirmed leases.
+- A deployment can set `FORGE_ISSUE_READ_TOKEN_FILE` to a service-readable
+  file holding a rotating GitHub installation token scoped to Issues read
+  on the enrolled repository. The issue reader reopens it for each upstream
+  request. Replace the file atomically. A missing or expired configured
+  credential pauses issue reads. Other GitHub reads keep their existing
+  credential configuration.
+- The task card and agent brief take the civilian summary and acceptance criteria
+  from those named sections of an issue authored by the GitHub repository owner
+  or a configured Forge admin. Fenced examples, comments, and unrelated sections
+  stay outside the compiled brief. Other issues link to the maintainer's spec.
+- The public board reads GitHub's paginated issue inventory with a 120-second
+  cache. Known outstanding claims are checked with Foreman, and concurrent
+  board requests share a five-second result. Opening a task or attempting a
+  holder action checks Foreman directly. An unavailable authority pauses the
+  action. Refresh after a timeout to see whether Foreman committed it.
+- An existing active local claim without a Foreman lease ID needs maintainer
+  reconciliation. Its original holder can still read archived events through
+  `GET /api/bridge/status/<task id>`. Preserve that record during resolution.
+  Check the issue, its Foreman lease and the contributor's GitHub ID before
+  retiring the old claim. Existing merge credit is never reassigned.
 
 **Demo mode versus live mode.**
 [`apps/web/src/lib/mode.ts`](../apps/web/src/lib/mode.ts) is the single

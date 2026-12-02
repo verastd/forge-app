@@ -214,6 +214,32 @@ function common(code: string): string | null {
   switch (code) {
     case 'unauthenticated':
       return 'Your sign-in has ended. Sign in again, then try once more.';
+    case 'task_unlinked':
+      return 'This proposal needs a maintainer to link its GitHub issue before anyone can claim it.';
+    case 'claim_reconciliation_required':
+      return 'A maintainer needs to reconcile the existing claim before work can continue.';
+    case 'tier_floor_t1':
+      return 'You need contributor tier T1 or higher to claim this task.';
+    case 'tier_floor_t2':
+      return 'You need contributor tier T2 or higher to claim this task.';
+    case 'tier_floor_t3':
+      return 'You need contributor tier T3 to claim this task.';
+    case 'tier_review_pending':
+      return 'Foreman is reviewing your contributor tier. Check your Foreman status for details.';
+    case 'foreman_cooldown':
+      return 'Your account is on cooldown. Your Foreman status shows when you can claim again.';
+    case 'size_tier_required':
+      return 'Your contributor tier does not yet cover tasks of this size.';
+    case 'claim_denied':
+      return 'Foreman declined this action under the repository’s contribution rules.';
+    case 'claim_conflict':
+      return 'This claim changed. Refresh the task to see who holds it now.';
+    case 'authority_unavailable':
+      return 'Foreman could not confirm the claim. Refresh to see whether the action went through.';
+    case 'task_source_unavailable':
+      return 'The task board could not reach GitHub. Try again shortly.';
+    case 'pull_link_pending':
+      return 'Foreman has not linked that pull request to this claim yet. Check its issue reference and retry.';
     case 'practice_session':
       return "Practice accounts can't do that. Sign in with GitHub to do it for real.";
     case 'github_required':

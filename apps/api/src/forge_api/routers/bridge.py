@@ -29,6 +29,7 @@ from forge_api.models import (
     FeedbackResponse,
     ForkStatus,
     RailList,
+    ReleaseRequest,
     RepoActionRequest,
     ReviewResult,
     SavedCredentialList,
@@ -120,14 +121,16 @@ def brief(
     )
 
 
-@_gated.post("/claim", response_model=ClaimResponse)
+@_gated.post("/claim", response_model=ClaimResponse, response_model_exclude_none=True)
 def claim(request: ClaimRequest, bridge: BridgeDep, user: User) -> ClaimResponse:
     return bridge.claim(user, request.taskId)
 
 
 @_gated.post("/release/{task_id}", response_model=BridgeStatus, response_model_exclude_none=True)
-def release(task_id: int, bridge: BridgeDep, user: User) -> BridgeStatus:
-    return bridge.release(user, task_id)
+def release(
+    task_id: int, bridge: BridgeDep, user: User, request: ReleaseRequest | None = None
+) -> BridgeStatus:
+    return bridge.release(user, task_id, request.leaseId if request else None)
 
 
 def _inline(schema: Any, defs: dict[str, Any]) -> Any:

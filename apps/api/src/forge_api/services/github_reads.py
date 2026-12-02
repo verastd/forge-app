@@ -562,6 +562,59 @@ class GitHubReads:
         self._cache.put(key, value, ttl)
         return value
 
+    def _get_issue(self, path: str, params: Mapping[str, str] | None = None) -> VendorResponse:
+        env = self._env if self._env is not None else os.environ
+        filename = env.get("FORGE_ISSUE_READ_TOKEN_FILE", "")
+        if not filename:
+            return self._get(path, params)
+        try:
+            with open(filename, "rb") as source:
+                raw = source.read(4097)
+            token = raw.rstrip(b"\r\n").decode("ascii")
+        except (OSError, UnicodeError):
+            raise GitHubUnavailable("The GitHub issue reader credential is unavailable") from None
+        if len(raw) > 4096 or not re.fullmatch(r"[!-~]+", token):
+            raise GitHubUnavailable("The GitHub issue reader credential is invalid")
+        # A revoked file credential never retries anonymously or with a broader grant.
+        return self._send(path, params, token)
+
+    def governed_issue(self, number: int) -> dict[str, Any] | None:
+        def fetch() -> dict[str, Any] | None:
+            response = self._get_issue(f"/repos/{UPSTREAM_REPO}/issues/{number}")
+            if response.status == 404:
+                return None
+            if response.status != 200:
+                raise GitHubUnavailable("Task details unavailable")
+            issue = self._json(response)
+            if not isinstance(issue, dict):
+                raise GitHubUnavailable("Invalid task details")
+            return issue
+        result = self._cached(("governed_issue", str(number)), 30, fetch)
+        return result if isinstance(result, dict) else None
+
+    def governed_issues(self) -> list[dict[str, Any]]:
+        """Open issues maintainers marked agent-ready in the configured upstream."""
+        def fetch() -> list[dict[str, Any]]:
+            path = f"/repos/{UPSTREAM_REPO}/issues"
+            issues: list[dict[str, Any]] = []
+            for page in range(1, 11):
+                response = self._get_issue(path, {
+                    "state": "open", "labels": "agent-ready", "per_page": "100", "page": str(page),
+                })
+                if response.status != 200:
+                    raise GitHubUnavailable("Task inventory unavailable")
+                batch = self._json(response)
+                if not isinstance(batch, list):
+                    raise GitHubUnavailable("Invalid task inventory")
+                issues.extend(i for i in batch if isinstance(i, dict) and "pull_request" not in i)
+                if len(batch) < 100:
+                    return issues
+            raise GitHubUnavailable("Task inventory exceeds the supported board size")
+
+        result = self._cached(("governed_issues",), 120, fetch)
+        assert isinstance(result, list)
+        return result
+
     def find_pulls(self, login: str, branch: str) -> list[PullRequest]:
         """Every upstream pull request from `<login>:<branch>`, whatever its state."""
         if not is_valid_login(login):

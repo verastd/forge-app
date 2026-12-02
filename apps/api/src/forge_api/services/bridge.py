@@ -46,8 +46,7 @@ Status is derived from those records and from GitHub, never from a timer:
 (`shipping` stays in the stage list for the web app but nothing produces it: GitHub's
 REST pull request has no review decision to read.) Status and check reads keep the pull
 request recorded on the lease in step with GitHub (a merge is counted once, a close is
-noted once); they never change anything a contributor did. Leases are FORGE's own until
-Foreman's claim API is wired in; Foreman's ledger stays the long-term source of truth.
+noted once). The live Bridge projects Foreman's leases. Foreman owns their lifecycle.
 """
 
 import hashlib
@@ -59,6 +58,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -105,7 +105,7 @@ from forge_api.models import (
     Tier,
     TierFloor,
 )
-from forge_api.services import copies
+from forge_api.services import copies, foreman
 from forge_api.services import flags as flags_service
 from forge_api.services.brief import (
     UPSTREAM_REPO,
@@ -126,7 +126,7 @@ from forge_api.services.github_reads import (
     pull_url,
     within,
 )
-from forge_api.services.identity import Identity
+from forge_api.services.identity import Identity, admin_ids
 from forge_api.services.rail_adapters import (
     ADAPTERS,
     AdapterError,
@@ -342,6 +342,10 @@ register_schema(
             pr_closed_at TEXT,
             merged_at TEXT
         )""",
+        """CREATE TABLE IF NOT EXISTS bridge_foreman_leases (
+            lease_id INTEGER PRIMARY KEY REFERENCES bridge_leases(id),
+            remote_id INTEGER NOT NULL UNIQUE
+        )""",
         "CREATE INDEX IF NOT EXISTS bridge_leases_task ON bridge_leases (task_id, id)",
         "CREATE INDEX IF NOT EXISTS bridge_leases_holder ON bridge_leases (holder_sub, id)",
         "CREATE INDEX IF NOT EXISTS bridge_leases_claims ON bridge_leases (holder_sub, claimed_at)",
@@ -429,7 +433,7 @@ class TaskFixture:
 
 
 class TaskSource(Protocol):
-    """Where agent-ready tasks come from: the committed fixtures."""
+    """The governed issue board or an isolated test source."""
 
     def list_tasks(self) -> list[TaskFixture]: ...
 
@@ -454,14 +458,123 @@ class FixtureTaskSource:
         return next((task for task in self.list_tasks() if task.id == task_id), None)
 
 
+def _issue_brief(issue: dict[str, Any], url: str) -> tuple[str, list[str]]:
+    """Read the two public brief sections of a spec authored by a Forge maintainer."""
+    fallback = "Read the maintainer's scoped task on GitHub."
+    reference = [f"Meet the acceptance criteria on {url}."]
+    author = issue.get("user")
+    body = issue.get("body")
+    if not isinstance(body, str) or not isinstance(author, dict):
+        return fallback, reference
+    if issue.get("author_association") != "OWNER" and str(author.get("id")) not in admin_ids():
+        return fallback, reference
+
+    summary: list[str] = []
+    criteria: list[str] = []
+    section = ""
+    fence = ""
+    for raw in body.splitlines():
+        line = raw.strip()
+        marker = re.match(r"^(`{3,}|~{3,})", line)
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        if line.startswith("#"):
+            section = line.casefold()
+        elif line and section == "## civilian summary":
+            summary.append(line)
+        elif line and section == "## acceptance criteria":
+            item = re.match(r"^(?:[-*+] |[0-9]+[.)] )(?:\[[ xX]\] )?(.+)$", line)
+            if item:
+                criteria.append(item[1])
+            elif criteria:
+                criteria[-1] += " " + line
+            else:
+                criteria.append(line)
+    return (
+        clean_text(" ".join(summary), 600) or fallback,
+        [clean_text(item, 1600) for item in criteria[:20]] or reference,
+    )
+
+
 class GitHubTaskSource:
-    """Waits for the Foreman claim linkage; until then the fixtures are the only tasks."""
+    """Only real, maintainer-labelled upstream issues enter live contribution."""
+
+    def __init__(self) -> None:
+        self._board_lock = threading.RLock()
+        self._board: tuple[Path, float, TaskList] | None = None
+
+    def cached_board(self, path: Path, read: Callable[[], TaskList]) -> TaskList:
+        # Share one refresh across simultaneous anonymous browser/connector board requests.
+        with self._board_lock:
+            cached = self._board
+            if cached and cached[0] == path and time.monotonic() < cached[1]:
+                return cached[2]
+            board = read()
+            self._board = (path, time.monotonic() + 5, board)
+            return board
+
+    def invalidate_board(self) -> None:
+        with self._board_lock:
+            self._board = None
 
     def list_tasks(self) -> list[TaskFixture]:
-        raise NotImplementedError
+        try:
+            issues = get_github_reads().governed_issues()
+        except GitHubUnavailable:
+            raise ApiError(503, {"error": "task_source_unavailable"}) from None
+        return self._tasks(issues)
+
+    @staticmethod
+    def _tasks(issues: list[dict[str, Any]], *, include_closed: bool = False) -> list[TaskFixture]:
+        tasks: list[TaskFixture] = []
+        for issue in issues:
+            number, title = issue.get("number"), issue.get("title")
+            raw_labels = issue.get("labels")
+            if type(number) is not int or number < 1 or not isinstance(title, str):
+                continue
+            if not isinstance(raw_labels, list):
+                continue
+            labels = [label["name"] for label in raw_labels if isinstance(label, dict)
+                      and isinstance(label.get("name"), str)]
+            closed = include_closed and issue.get("state") == "closed"
+            governed = (issue.get("state") == "open"
+                        and {"status:open", "status:claimed"}.intersection(labels))
+            if ("pull_request" in issue or "agent-ready" not in labels or "contest:open" in labels
+                    or not (closed or governed)):
+                continue
+            size, tier, reward = (
+                next((s.split(":", 1)[1] for s in labels if s.startswith(prefix)), "")
+                for prefix in ("size:", "tier-floor:", "bounty:")
+            )
+            tier = tier or "T0"  # Foreman assigns the entry tier to unlabeled tasks.
+            if size not in ("XS", "S", "M") or tier not in ("T0", "T1", "T2"):
+                continue
+            if reward not in ("none", "R1", "R2", "R3", "R4"):
+                reward = "none"
+            url = f"https://github.com/{UPSTREAM_REPO}/issues/{number}"
+            summary, criteria = _issue_brief(issue, url)
+            tasks.append(TaskFixture(
+                number, clean_text(title, 180), summary,
+                cast(Size, size), cast(RewardClass, reward), cast(TierFloor, tier), url, labels,
+                criteria,
+            ))
+        return tasks
 
     def get_task(self, task_id: int) -> TaskFixture | None:
-        raise NotImplementedError
+        if not 1 <= task_id <= 10**9:
+            return None
+        try:
+            issue = get_github_reads().governed_issue(task_id)
+        except GitHubUnavailable:
+            raise ApiError(503, {"error": "task_source_unavailable"}) from None
+        if issue is None or issue.get("number") != task_id:
+            return None
+        return next(iter(self._tasks([issue], include_closed=True)), None)
 
 
 # --- Phase 5: tasks published from proposals (contract §3) ----------------------------
@@ -927,6 +1040,8 @@ class LeaseStore:
 
     def latest(self, task_id: int) -> Lease | None:
         """The newest lease ever taken on this task, active or not."""
+        if not 1 <= task_id <= _SQLITE_MAX_INT:
+            return None
         row = self.db.query_one(
             "SELECT * FROM bridge_leases WHERE task_id = ? ORDER BY id DESC LIMIT 1", (task_id,)
         )
@@ -1039,6 +1154,69 @@ class LeaseStore:
             self.add_event(lease, "claimed", "forge", f"{identity.login} claimed this task.")
             return lease, True
 
+    def foreman_id(self, lease: Lease | None) -> int | None:
+        if lease is None:
+            return None
+        row = self.db.query_one(
+            "SELECT remote_id FROM bridge_foreman_leases WHERE lease_id = ?", (lease.id,)
+        )
+        return int(row["remote_id"]) if row is not None else None
+
+    def project_foreman(
+        self, task_id: int, before: Lease | None, remote: foreman.AuthorityLease | None,
+    ) -> Lease | None:
+        """Project confirmed authority; preserve history and reject competing or stale reads."""
+        with self.db.transaction():
+            current = self.latest(task_id)
+            if current != before:
+                raise foreman.unavailable()
+            previous = self.foreman_id(current)
+            if current is not None and current.is_active(self.now()) and previous is None:
+                raise ApiError(409, {"error": "claim_reconciliation_required"})
+            if current is not None and previous is not None and remote is not None:
+                if previous > remote.id or (
+                    previous == remote.id and (
+                        current.holder_sub != remote.holderId or current.released_at is not None
+                    )
+                ):
+                    raise foreman.unavailable()
+            if (current is not None and previous is not None
+                    and (remote is None or previous != remote.id)
+                    and current.released_at is None and not current.merged):
+                self.release(current, current.holder_login)
+            if remote is None:
+                return self.latest(task_id) if previous is not None else None
+            hours = max(1, int((remote.expiresAt - remote.claimedAt).total_seconds() / 3600))
+            if current is not None and previous == remote.id:
+                self.db.execute(
+                    "UPDATE bridge_leases SET ends_at = ?, holder_login = ? WHERE id = ?",
+                    (_to_db(remote.expiresAt), remote.holderLogin, current.id),
+                )
+            else:
+                row = self.db.execute(
+                    "INSERT INTO bridge_leases (task_id, holder_sub, holder_login, claimed_at, "
+                    "lease_hours, ends_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (task_id, remote.holderId, remote.holderLogin, _to_db(remote.claimedAt),
+                     hours, _to_db(remote.expiresAt)),
+                )
+                self.db.execute(
+                    "INSERT INTO bridge_foreman_leases (lease_id, remote_id) VALUES (?, ?)",
+                    (row.lastrowid, remote.id),
+                )
+                new = self.latest(task_id)
+                assert new is not None
+                self.add_event(new, "claimed", "forge", f"{new.holder_login} claimed this task.")
+            projected = self.latest(task_id)
+            assert projected is not None
+            if projected.pr_number != remote.linkedPr:
+                self.db.execute(
+                    "UPDATE bridge_leases SET pr_number = ?, pr_state = ?, "
+                    "pr_head_sha = NULL, pr_closed_at = NULL WHERE id = ?",
+                    (remote.linkedPr, "open" if remote.linkedPr else None, projected.id),
+                )
+                projected = self.latest(task_id)
+            return projected
+
     def release(self, lease: Lease, login: str) -> Lease:
         with self.db.transaction() as db:
             db.execute(
@@ -1073,7 +1251,9 @@ class LeaseStore:
                 current = self.lease(lease.id) or lease
                 if current.merged or current.released_at is not None:
                     return current
-                if current.pr_number != pull.number and self.pull_taken(pull.number, current.id):
+                if current.pr_number != pull.number and (
+                    self.foreman_id(current) is not None or self.pull_taken(pull.number, current.id)
+                ):
                     return current
                 if pull.merged:
                     merged_at = _to_db(pull.merged_at or now)
@@ -1328,7 +1508,7 @@ _store = LeaseStore()
 _github = GitHubReads()
 _rail_client: httpx.Client | None = None
 _repo_client: httpx.Client | None = None  # Phase 7
-_source: TaskSource = CompositeTaskSource(FixtureTaskSource(), PublishedTaskSource())  # Phase 5
+_source: TaskSource = GitHubTaskSource()
 _providers_lock = threading.Lock()
 
 
@@ -1361,8 +1541,7 @@ def get_repo_client() -> httpx.Client:
 
 
 def get_task_source() -> TaskSource:
-    """The committed fixtures, then the tasks published from proposals (Phase 5), until
-    Foreman's claim linkage."""
+    """The governed board. Fixture sources are injected by tests only."""
     return _source
 
 
@@ -1463,10 +1642,64 @@ class Bridge:
     # lookups
 
     def task(self, task_id: int) -> TaskFixture:
+        if self.governed and PublishedTaskSource(self.store.db).get_task(task_id) is not None:
+            raise ApiError(409, {"error": "task_unlinked"})
         task = self.source.get_task(task_id)
         if task is None:
             raise ApiError(404, {"error": "task_not_found", "taskId": task_id})
+        if self.governed:
+            draft = self.store.db.query_one(
+                "SELECT d.civilian_summary, d.acceptance_criteria FROM proposal_tasks p "
+                "JOIN proposal_drafts d ON d.proposal_id = p.proposal_id WHERE p.task_id = ?",
+                (task_id,),
+            )
+            if draft is not None:
+                return replace(task, civilianSummary=draft["civilian_summary"],
+                               acceptanceCriteria=json.loads(draft["acceptance_criteria"]))
         return task
+
+    @property
+    def governed(self) -> bool:
+        return isinstance(self.source, GitHubTaskSource)
+
+    def confirmed_lease(
+        self, task_id: int, action: Literal["status", "claim", "release"] = "status",
+        member: Identity | None = None, expected: int | None = None,
+    ) -> Lease | None:
+        current = self.store.latest(task_id)
+        if not self.governed:
+            return current
+        if PublishedTaskSource(self.store.db).get_task(task_id) is not None:
+            raise ApiError(409, {"error": "task_unlinked"})
+        if (current is not None and current.is_active(self.store.now())
+                and self.store.foreman_id(current) is None):
+            code = "already_shipped" if current.merged else "claim_reconciliation_required"
+            raise ApiError(409, {"error": code})
+        remote = foreman.request(self.repo_client, action, task_id, member, expected)
+        if (remote is None and current is not None and current.pr_number is not None
+                and current.released_at is None and not current.merged):
+            # On completion Foreman retires the lease. Only its previously linked pull
+            # can earn the contributor a merge, even if the issue has disappeared from the board.
+            try:
+                pull = self.github.pull(current.pr_number)
+            except GitHubUnavailable:
+                raise foreman.unavailable() from None
+            if pull is not None and pull.merged and str(pull.author_id) == current.holder_sub:
+                current = self.store.record_pull(current, pull)
+        projected = self.store.project_foreman(task_id, current, remote)
+        if isinstance(self.source, GitHubTaskSource) and (
+            action != "status" or projected != current
+        ):
+            self.source.invalidate_board()
+        return projected
+
+    def held_by(self, member: Identity) -> list[Lease]:
+        if not self.governed:
+            return self.store.held_by(member.sub)
+        cards = self.list_tasks().tasks
+        visible = {card.id for card in cards if card.status == "claimed"}
+        return [lease for lease in self.store.held_by(member.sub)
+                if lease.task_id in visible and self.store.foreman_id(lease) is not None]
 
     def held_lease(self, identity: Identity, task_id: int) -> Lease:
         """The caller's lease on the task while it holds it: 409 not_claimed when nobody
@@ -1474,9 +1707,10 @@ class Bridge:
         request merged (the lease still keeps the task off the board, but nobody can start
         agents, report, hand in or release on shipped work). The caller's own lease that ran
         out of time is first checked for a pull request opened in time, which holds it."""
-        lease = self.store.latest(task_id)
+        lease = self.confirmed_lease(task_id)
         now = self.store.now()
         if (
+            not self.governed and
             lease is not None
             and lease.holder_sub == identity.sub
             and lease.released_at is None
@@ -1494,7 +1728,7 @@ class Bridge:
         return lease
 
     def latest_lease(self, task_id: int) -> Lease:
-        lease = self.store.latest(task_id)
+        lease = self.confirmed_lease(task_id)
         if lease is None:
             raise ApiError(404, {"error": "not_claimed", "taskId": task_id})
         return lease
@@ -1532,13 +1766,42 @@ class Bridge:
         return task.to_card()
 
     def list_tasks(self) -> TaskList:
-        tasks = self.source.list_tasks()
-        current = self.store.current_leases(task.id for task in tasks)
-        now = self.store.now()
-        return TaskList(tasks=[self._card(task, current.get(task.id), now) for task in tasks])
+        def read() -> TaskList:
+            tasks = self.source.list_tasks()
+            current = self.store.current_leases(task.id for task in tasks)
+            now = self.store.now()
+            cards: list[TaskCard] = []
+            for task in tasks:
+                lease = current.get(task.id)
+                # The GitHub inventory already projects Foreman's label for every issue in
+                # a paginated read. Only occupied or locally unresolved rows need a lookup.
+                if self.governed and (
+                    "status:claimed" in task.labels or (lease is not None and not lease.released_at)
+                    or (task.id >= PUBLISHED_TASK_FIRST_ID
+                        and PublishedTaskSource(self.store.db).get_task(task.id) is not None)
+                ):
+                    try:
+                        lease = self.confirmed_lease(task.id)
+                    except ApiError as exc:
+                        if exc.payload["error"] == "already_shipped":
+                            cards.append(self._card(task, lease, now))
+                            continue
+                        if exc.payload["error"] not in ("claim_reconciliation_required",
+                                                       "task_unlinked"):
+                            raise
+                        cards.append(task.to_card().model_copy(update={
+                            "status": "claimed",
+                            "civilianSummary": "A maintainer is reconciling this task's history.",
+                        }))
+                        continue
+                cards.append(self._card(task, lease, now))
+            return TaskList(tasks=cards)
+        if isinstance(self.source, GitHubTaskSource):
+            return self.source.cached_board(self.store.db.path, read)
+        return read()
 
     def card(self, task: TaskFixture) -> TaskCard:
-        return self._card(task, self.store.latest(task.id), self.store.now())
+        return self._card(task, self.confirmed_lease(task.id), self.store.now())
 
     def brief(self, task_id: int, login: str | None, copy: str | None = None) -> str:
         """The brief for `prompt_url` links; an invalid login gets the generic brief. `copy`
@@ -1600,7 +1863,7 @@ class Bridge:
         task = self.task(task_id)
         copy = self.copy_of(identity)
         branch = branch_name(task.id, task.title)
-        lease = self.store.latest(task.id)
+        lease = self.confirmed_lease(task.id)
         holder = (
             identity is not None
             and copy is not None
@@ -1609,7 +1872,7 @@ class Bridge:
             and lease.is_active(self.store.now())
         )
         return TaskDetail(
-            task=self.card(task),
+            task=self._card(task, lease, self.store.now()),
             acceptanceCriteria=list(task.acceptanceCriteria),
             branch=branch,
             brief=self.brief_for(task, identity),
@@ -1644,6 +1907,15 @@ class Bridge:
     def claim(self, identity: Identity, task_id: int) -> ClaimResponse:
         """Claim → lease countdown. Mirrors the `/claim` comment path (PRD I.2)."""
         task = self.task(task_id)
+        if self.governed:
+            lease = self.confirmed_lease(task.id, "claim", identity)
+            if lease is None or lease.released_at is not None or lease.holder_sub != identity.sub:
+                raise foreman.unavailable()
+            return ClaimResponse(
+                taskId=task.id, claimedBy=lease.holder_login, leaseHours=lease.lease_hours,
+                leaseEndsAt=iso(lease.effective_end(self.store.now())),
+                leaseId=self.store.foreman_id(lease),
+            )
         if TIER_ORDER.index(task.tierFloor) > TIER_ORDER.index(caller_tier(identity)):
             raise ApiError(403, {"error": "tier_too_low", "tierFloor": task.tierFloor})
         current = self.store.latest(task.id)
@@ -1665,8 +1937,23 @@ class Bridge:
             leaseHours=lease.lease_hours,
         )
 
-    def release(self, identity: Identity, task_id: int) -> BridgeStatus:
+    def release(
+        self, identity: Identity, task_id: int, expected: int | None = None
+    ) -> BridgeStatus:
         task = self.task(task_id)
+        if self.governed:
+            current = self.confirmed_lease(task_id)
+            if current is None or expected is None or self.store.foreman_id(current) != expected:
+                raise ApiError(409, {"error": "claim_conflict"})
+            if current.holder_sub != identity.sub:
+                raise ApiError(403, {"error": "not_holder"})
+            if current.merged:
+                raise ApiError(409, {"error": "already_shipped"})
+            if current.released_at is None:
+                current = self.confirmed_lease(task_id, "release", identity, expected)
+            if current is None:
+                raise foreman.unavailable()
+            return self.status_of(current, identity, task)
         lease = self.held_lease(identity, task_id)
         return self.status_of(self.store.release(lease, identity.login), identity, task)
 
@@ -1860,14 +2147,14 @@ class Bridge:
             return lease, self._recorded_pull(lease), True
         try:
             pull = self.github.pull(lease.pr_number) if lease.pr_number is not None else None
-            if pull is None or not (pull.is_open or pull.merged):
+            if not self.governed and (pull is None or not (pull.is_open or pull.merged)):
                 found = self._find_pull(lease, task, self.store.now())
                 if found is not None and (pull is None or found.is_open or found.merged):
                     pull = found
         except GitHubUnavailable as exc:
             logger.info("GitHub unavailable for task %s: %s", lease.task_id, exc)
             return lease, self._recorded_pull(lease), False
-        if pull is None:
+        if pull is None or (self.governed and str(pull.author_id) != lease.holder_sub):
             return lease, self._recorded_pull(lease), True
         lease = self.store.record_pull(lease, pull)
         if lease.pr_number != pull.number:
@@ -1981,6 +2268,7 @@ class Bridge:
         last = self.store.last_dispatch(lease.id)
         counted = live is not None and checks_read and total > 0
         return BridgeStatus(
+            leaseId=self.store.foreman_id(lease) if is_holder else None,
             taskId=task.id,
             stage=stage,
             detail=detail,
@@ -2002,6 +2290,27 @@ class Bridge:
 
     def status(self, task_id: int, viewer: Identity | None) -> BridgeStatus:
         """Translated status — the CI log in friendlier clothes (PRD I.2, Watch row)."""
+        local = self.store.latest(task_id)
+        if self.governed and local is not None and self.store.foreman_id(local) is None:
+            if not local.is_active(self.store.now()) and self.source.get_task(task_id) is not None:
+                try:
+                    confirmed = self.confirmed_lease(task_id)
+                except ApiError as exc:
+                    if exc.payload["error"] != "task_unlinked":
+                        raise
+                else:
+                    if confirmed is not None and self.store.foreman_id(confirmed) is not None:
+                        return self.status_of(confirmed, viewer)
+            # Historical records remain readable, including retired synthetic tasks. Never
+            # run PR discovery or issue credits against an unverified historical record.
+            return BridgeStatus(
+                archived=True, taskId=task_id, stage="shipped" if local.merged else "claimed",
+                detail="Archived contribution history from before Foreman managed this claim.",
+                events=self.store.events(local.id, with_agent_text=bool(
+                    viewer and local.holder_sub == viewer.sub
+                )),
+                prUrl=pull_url(local.pr_number) if local.merged and local.pr_number else None,
+            )
         task = self.task(task_id)
         return self.status_of(self.latest_lease(task_id), viewer, task)
 
@@ -2189,6 +2498,8 @@ class Bridge:
             number != lease.pr_number and self.store.pull_taken(number, lease.id)
         ):
             raise ApiError(400, {"error": "pr_not_for_task", "prNumber": number})
+        if self.governed and number != lease.pr_number:
+            raise ApiError(409, {"error": "pull_link_pending"})
         lease = self.store.record_pull(lease, pull)
         if not self.store.has_submission(lease.id, number):
             self.store.add_event(
@@ -2317,6 +2628,8 @@ class Bridge:
 
     def _record_review_pull(self, lease: Lease, task: TaskFixture, pull: PullRequest) -> Lease:
         """Record `pull` for the claim when it is the claim's (pull_counts) and nobody else's."""
+        if self.governed and pull.number != lease.pr_number:
+            return lease
         if pull_counts(pull, lease, task, self.store.now()) and not self.store.pull_taken(
             pull.number, lease.id
         ):
@@ -2342,7 +2655,7 @@ class Bridge:
                 raise ApiError(429, {"error": "progress_limit", "limit": PROGRESS_LIMIT})
             self.store.add_event(lease, "progress", "agent", text, stage=stage)
         number = parse_pr_url(pr_url) if pr_url else None
-        if number is not None and number != lease.pr_number:
+        if not self.governed and number is not None and number != lease.pr_number:
             # A hint: it counts only when that pull request is this task's work.
             try:
                 hinted = self.github.pull(number)
@@ -2362,7 +2675,7 @@ class Bridge:
         """The caller's own record as FORGE knows it: each merged pull request counts
         once. Foreman's ledger (tiers, rewards, survival) isn't wired in yet, so those
         stay at their starting values."""
-        for held in self.store.held_by(identity.sub):
+        for held in self.held_by(identity):
             task = self.source.get_task(held.task_id)
             if held.pr_number is not None and task is not None:
                 self._track(held, task)  # a merge nobody has looked at yet counts too

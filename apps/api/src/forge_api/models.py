@@ -434,7 +434,12 @@ class ClaimRequest(BaseModel):
     taskId: int
 
 
+class ReleaseRequest(BaseModel):
+    leaseId: int | None = Field(default=None, gt=0, strict=True)
+
+
 class ClaimResponse(BaseModel):
+    leaseId: int | None = None
     taskId: int
     claimedBy: str
     leaseEndsAt: str
@@ -460,6 +465,8 @@ class BridgeEvent(BaseModel):
 class BridgeStatus(BaseModel):
     """Translated pipeline status — plain English, no CI jargon (PRD I.2, Watch row)."""
 
+    archived: bool | None = None
+    leaseId: int | None = None
     taskId: int
     stage: BridgeStage
     detail: str

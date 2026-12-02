@@ -430,14 +430,14 @@ export async function claimTask(taskId: number): Promise<Loaded<ClaimResponse>> 
 }
 
 /** Hand the task back. */
-export async function releaseTask(taskId: number): Promise<Loaded<BridgeStatus>> {
+export async function releaseTask(taskId: number, leaseId?: number): Promise<Loaded<BridgeStatus>> {
   if (isDemoMode()) {
     const released = localRelease(taskId, practiceTasks.get(taskId));
     practiceTasks.delete(taskId);
     return degradedResult(released);
   }
   return {
-    data: await call(`${BFF_BRIDGE}/release/${taskId}`, BridgeStatusSchema, postJson({}), WRITE_TIMEOUT_MS),
+    data: await call(`${BFF_BRIDGE}/release/${taskId}`, BridgeStatusSchema, postJson({ leaseId }), WRITE_TIMEOUT_MS),
     degraded: false,
   };
 }

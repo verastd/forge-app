@@ -1737,6 +1737,16 @@ class Proposals:
         with a tier floor above T0 is 400 tier_not_open, since nobody could claim it; and one
         whose title has no letter or digit to name its branch is 400
         task_title_needs_letters."""
+        source = bridge_service.get_task_source()
+        live = isinstance(source, bridge_service.GitHubTaskSource)
+        matches: list[bridge_service.TaskFixture] = []
+        # Look up the maintainer's explicit mapping without holding the state writer lock.
+        current = self.db.query_one(
+            "SELECT state FROM proposal_motions WHERE id = ?", (proposal_id,)
+        )
+        if live and current and current["state"] == "passed":
+            label = f"forge-proposal:{proposal_id}"
+            matches = [task for task in source.list_tasks() if label in task.labels]
         with self.db.transaction():
             row = self._current(proposal_id)
             if row["state"] != "passed":
@@ -1761,19 +1771,36 @@ class Proposals:
                     "Give the task a title with a letter or a digit from A to Z or 0 to 9: "
                     "its branch is named after it.",
                 )
-            task = bridge_service.publish_task(
-                self.db,
-                title=ready.title,
-                civilian_summary=ready.civilianSummary,
-                acceptance_criteria=list(ready.acceptanceCriteria),
-                size=ready.size,
-                tier_floor=ready.tierFloor,
-                reward_class=ready.rewardClass,
-                url=task_url(proposal_id),
-                labels=["agent-ready", "status:open", f"size:{ready.size}", FROM_PROPOSAL_LABEL],
-                published_by=admin.login,
-                now=self.now,
-            )
+            if live:
+                if len(matches) != 1:
+                    raise _refuse(
+                        409, "proposal_issue_required",
+                        f"Label exactly one open governed issue forge-proposal:{proposal_id}.",
+                    )
+                task = matches[0]
+                if (task.size, task.tierFloor, task.rewardClass) != (
+                    ready.size, ready.tierFloor, ready.rewardClass
+                ):
+                    raise _refuse(409, "proposal_issue_mismatch", "Check the issue's scope labels.")
+                if (self.db.query_one("SELECT 1 FROM proposal_tasks WHERE task_id = ?", (task.id,))
+                        or bridge_service.PublishedTaskSource(self.db).get_task(task.id)):
+                    raise _refuse(409, "proposal_issue_in_use", "That issue is already in use.")
+            else:
+                task = bridge_service.publish_task(
+                    self.db,
+                    title=ready.title,
+                    civilian_summary=ready.civilianSummary,
+                    acceptance_criteria=list(ready.acceptanceCriteria),
+                    size=ready.size,
+                    tier_floor=ready.tierFloor,
+                    reward_class=ready.rewardClass,
+                    url=task_url(proposal_id),
+                    labels=[
+                        "agent-ready", "status:open", f"size:{ready.size}", FROM_PROPOSAL_LABEL,
+                    ],
+                    published_by=admin.login,
+                    now=self.now,
+                )
             self.db.execute(
                 "INSERT INTO proposal_tasks (proposal_id, task_id, published_at, published_by) "
                 "VALUES (?, ?, ?, ?)",

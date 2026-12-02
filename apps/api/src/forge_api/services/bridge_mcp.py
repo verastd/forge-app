@@ -208,6 +208,18 @@ def _explain(exc: ApiError, task_id: int | None, login: str) -> ToolError:
             f"You already hold {exc.payload.get('limit', 'the most')} FORGE tasks, the most at "
             "once. Finish one, or release it with release_task, first."
         ),
+        "task_unlinked": "This proposal needs a maintainer to link a governed GitHub issue.",
+        "authority_unavailable": "Foreman could not confirm this claim. Refresh and retry.",
+        "claim_conflict": "The claim changed. Call get_task again for its current leaseId.",
+        "tier_floor_t1": "This issue requires contributor tier T1 or higher.",
+        "tier_floor_t2": "This issue requires contributor tier T2 or higher.",
+        "tier_floor_t3": "This issue requires contributor tier T3.",
+        "tier_review_pending": "Your contributor tier is under review. Check your Foreman status.",
+        "foreman_cooldown": "Your account is on cooldown. Check your Foreman status for its end.",
+        "size_tier_required": "Your contributor tier does not yet cover tasks of this size.",
+        "claim_denied": "Foreman declined the claim under this repository's contribution rules.",
+        "claim_reconciliation_required": "A maintainer must reconcile a previous claim first.",
+        "pull_link_pending": "Foreman has not linked this pull request to the claim yet.",
         "not_claimed": f"Task {task} isn't claimed by anyone. Call claim_task first.",
         "already_shipped": (
             f"Task {task} is already shipped: its pull request was merged, so there is "
@@ -299,7 +311,7 @@ def _whoami(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     _check_keys(args, set())
 
     def act(bridge: Bridge) -> ToolOutput:
-        held = bridge.store.held_by(ctx.identity.sub)
+        held = bridge.held_by(ctx.identity)
         now = bridge.store.now()
         tasks = []
         for lease in held:
@@ -335,8 +347,8 @@ def _list_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
         raise ToolError('filter must be "open", "mine" or "all".')
 
     def act(bridge: Bridge) -> ToolOutput:
-        mine = {lease.task_id for lease in bridge.store.held_by(ctx.identity.sub)}
         cards = bridge.list_tasks().tasks
+        mine = {lease.task_id for lease in bridge.store.held_by(ctx.identity.sub)}
         if which == "open":
             cards = [card for card in cards if card.status == "open"]
         elif which == "mine":
@@ -362,7 +374,7 @@ def _lease_state(
     bridge: Bridge, task: TaskFixture, ctx: ToolContext
 ) -> tuple[dict[str, Any], str, str | None]:
     """(structured lease state, a sentence about it, the compare link when it's yours)."""
-    lease = bridge.store.latest(task.id)
+    lease = bridge.confirmed_lease(task.id)
     now = bridge.store.now()
     branch = branch_name(task.id, task.title)
     if lease is not None and lease.merged:
@@ -381,7 +393,10 @@ def _lease_state(
     if lease.holder_sub == ctx.identity.sub:
         link = compare_url(ctx.identity.login, branch)
         return (
-            {"state": "yours", "holder": lease.holder_login, "leaseEndsAt": ends},
+            {
+                "state": "yours", "holder": lease.holder_login, "leaseEndsAt": ends,
+                **({"leaseId": bridge.store.foreman_id(lease)} if bridge.governed else {}),
+            },
             f"You hold this task until {ends}.",
             link,
         )
@@ -445,18 +460,21 @@ def _claim_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
         )
         return ToolOutput(
             text=text,
-            structured={**claimed.model_dump(), "branch": branch, "fork": fork},
+            structured={**claimed.model_dump(exclude_none=True), "branch": branch, "fork": fork},
         )
 
     return _run(ctx, task_id, act)
 
 
 def _release_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-    _check_keys(args, {"task_id"})
+    _check_keys(args, {"task_id", "lease_id"})
+    expected = args.get("lease_id")
+    if expected is not None and (type(expected) is not int or expected < 1):
+        raise ToolError("lease_id must be the positive leaseId from get_task or claim_task.")
     task_id = _task_id(args)
 
     def act(bridge: Bridge) -> ToolOutput:
-        bridge.release(ctx.identity, task_id)
+        bridge.release(ctx.identity, task_id, expected)
         return ToolOutput(
             text=f"You let task #{task_id} go. Anyone can claim it now.",
             structured={"taskId": task_id, "released": True},
@@ -615,6 +633,7 @@ TOOLS: list[ToolDef] = [
                 "lease": _object(
                     {
                         "state": {"type": "string", "enum": ["open", "yours", "taken"]},
+                        "leaseId": {"type": "integer"},
                         "holder": {"type": "string"},
                         "leaseEndsAt": {"type": "string"},
                     },
@@ -650,6 +669,7 @@ TOOLS: list[ToolDef] = [
             {
                 "taskId": {"type": "integer"},
                 "claimedBy": {"type": "string"},
+                "leaseId": {"type": "integer"},
                 "leaseEndsAt": {"type": "string"},
                 "leaseHours": {"type": "integer"},
                 "branch": {"type": "string"},
@@ -667,7 +687,12 @@ TOOLS: list[ToolDef] = [
             "Gives up a task you hold, so anyone can claim it. Only for when the contributor "
             "asks you to stop; it can't be undone (someone else may claim it)."
         ),
-        input_schema=_object({"task_id": _TASK_ID_SCHEMA}, ["task_id"]),
+        input_schema=_object(
+            {"task_id": _TASK_ID_SCHEMA, "lease_id": {
+                "type": "integer", "minimum": 1,
+                "description": "Supply the leaseId returned by claim_task or get_task.",
+            }}, ["task_id"],
+        ),
         output_schema=_object(
             {"taskId": {"type": "integer"}, "released": {"type": "boolean"}},
             ["taskId", "released"],

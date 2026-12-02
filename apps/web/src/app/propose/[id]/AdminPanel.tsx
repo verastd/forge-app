@@ -30,6 +30,7 @@ import { PROPOSAL_LIMITS, REWARD_CLASSES, SIZES } from '@forge/shared';
 import type { DraftTask, DraftTaskRequest, HouseDraft, RewardClass, Size } from '@forge/shared';
 
 import { SIZE_FILTER_LABEL, tierFloorLabel } from '../../../lib/format';
+import { isDemoMode } from '../../../lib/mode';
 import type { DisplayDetail } from '../../../lib/proposals';
 import {
   OPEN_TIER_FLOOR,
@@ -192,6 +193,12 @@ export function AdminPanel({
           </div>
         ))}
 
+      {drafting && !isDemoMode() && (
+        <p className="muted">
+          To publish, label the scoped issue in verastd/forge-app <code>forge-proposal:{proposal.id}</code>
+          {' '}and match its size, tier floor and bounty to the draft below.
+        </p>
+      )}
       {drafting &&
         (draft === undefined ? (
           <>
