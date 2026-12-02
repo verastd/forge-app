@@ -22,8 +22,8 @@
  * - LIVE (the default, and everything we deploy): nothing is ever substituted.
  *   A read that fails throws and the page says so; a write that fails throws
  *   and nothing on screen moves.
- * - DEMO (`NEXT_PUBLIC_FORGE_DEMO=1`): public reads fall back to `./fixtures`,
- *   and everything that needs an identity is simulated by `./offline` without
+ * - DEMO (`NEXT_PUBLIC_FORGE_DEMO=1`): the task board uses published tasks
+ *   and is empty while offline. Identity actions are simulated by `./offline` without
  *   ever leaving the tab (the practice account is nobody on GitHub, and the
  *   BFF refuses it). The degraded flag flips and the screen says it's practice.
  *
@@ -64,7 +64,7 @@ import {
 } from '@forge/shared';
 
 import { markDegraded } from './degraded';
-import { findTaskFixture, profileFixture, taskCardFixtures, type TaskFixture } from './fixtures';
+import { profileFixture, type TaskFixture } from './fixtures';
 import { isDemoMode } from './mode';
 import {
   localChecks,
@@ -334,9 +334,11 @@ async function load<T>(url: string, parser: Parser<T>, fallback: () => T): Promi
 
 /** What the practice app holds, for the life of the tab. Never read in a live build. */
 const practiceTasks = new Map<number, PracticeTask>();
+// A practice action can refer only to a task this tab has read from the API.
+const practiceSpecs = new Map<number, TaskFixture>();
 
 function requireTask(taskId: number): TaskFixture {
-  const task = findTaskFixture(taskId);
+  const task = practiceSpecs.get(taskId);
   if (task === undefined) {
     throw new RequestError(`practice task ${taskId}`, 'has no local copy');
   }
@@ -359,8 +361,8 @@ function pause(ms: number): Promise<void> {
 
 /* --- reads --------------------------------------------------------------------- */
 
-export async function fetchTasks(): Promise<Loaded<TaskCard[]>> {
-  const result = await load(`${apiBase}/api/bridge/tasks`, TaskListSchema, () => ({ tasks: taskCardFixtures() }));
+export async function fetchTasks(identified = false): Promise<Loaded<TaskCard[]>> {
+  const result = await load(readUrl('/tasks', identified), TaskListSchema, () => ({ tasks: [] }));
   return { data: result.data.tasks, degraded: result.degraded };
 }
 
@@ -370,9 +372,12 @@ export async function fetchTasks(): Promise<Loaded<TaskCard[]>> {
  */
 export async function fetchTaskDetail(taskId: number, identified: boolean): Promise<Loaded<TaskDetail>> {
   if (isDemoMode()) {
-    return load(`${apiBase}/api/bridge/tasks/${taskId}`, TaskDetailSchema, () =>
-      localTaskDetail(requireTask(taskId), practiceTasks.get(taskId)),
-    );
+    const detail = await call(`${apiBase}/api/bridge/tasks/${taskId}`, TaskDetailSchema);
+    if (detail.task.id !== taskId) throw new RequestError(`practice task ${taskId}`, 'returned a different task');
+    const task = { ...detail.task, acceptanceCriteria: detail.acceptanceCriteria };
+    practiceSpecs.set(taskId, task);
+    const practice = practiceTasks.get(taskId);
+    return practice ? degradedResult(localTaskDetail(task, practice)) : { data: detail, degraded: false };
   }
   return { data: await call(readUrl(`/tasks/${taskId}`, identified), TaskDetailSchema), degraded: false };
 }
@@ -417,8 +422,12 @@ export async function fetchProfile(): Promise<Loaded<ContributorProfile>> {
 export async function claimTask(taskId: number): Promise<Loaded<ClaimResponse>> {
   if (isDemoMode()) {
     const task = requireTask(taskId);
-    // As the API answers: every account is T0 for now.
-    if (task.tierFloor !== 'T0') throw new ApiError(`practice task ${taskId}`, 403, 'tier_too_low');
+    const restriction = task.selection?.restriction ??
+      (task.selection?.reservedFor ? 'direct_assignment_other' : null);
+    if (restriction) throw new ApiError(`practice task ${taskId}`, 403, restriction);
+    if (!task.selection?.beta && task.tierFloor !== 'T0') {
+      throw new ApiError(`practice task ${taskId}`, 403, 'tier_too_low');
+    }
     const { claim, practice } = localClaim(task);
     practiceTasks.set(taskId, practice);
     return degradedResult(claim);
@@ -475,7 +484,7 @@ export async function startAgent(start: StartRequest): Promise<Loaded<DispatchRe
 export function recordOpen(taskId: number, rail: OpenRail): void {
   if (isDemoMode()) {
     const practice = practiceTasks.get(taskId);
-    const task = findTaskFixture(taskId);
+    const task = practiceSpecs.get(taskId);
     if (practice !== undefined && task !== undefined) {
       practiceTasks.set(taskId, localDispatch(task, practice, { rail }).practice);
     }

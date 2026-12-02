@@ -73,6 +73,10 @@ def endpoint() -> tuple[str, str]:
 def denial(reason: object) -> str:
     if not isinstance(reason, str):
         return "claim_denied"
+    if reason in (
+        "beta-invitation-required", "direct-assignment-incomplete", "direct-assignment-other",
+    ):
+        return reason.replace("-", "_")
     for tier in ("T1", "T2", "T3"):
         if reason.startswith(f"tier-floor:{tier} "):
             return f"tier_floor_{tier.lower()}"

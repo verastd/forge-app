@@ -72,7 +72,7 @@ export type RewardClass = (typeof REWARD_CLASSES)[number];
 export const TIERS = ['T0', 'T1', 'T2', 'T3'] as const;
 export type Tier = (typeof TIERS)[number];
 
-/** The lowest tier that may take a task: T3 is never a floor. */
+/** The floors offered when authoring a proposal task in Forge. */
 export const TIER_FLOORS = ['T0', 'T1', 'T2'] as const;
 export type TierFloor = (typeof TIER_FLOORS)[number];
 
@@ -100,16 +100,24 @@ function characters(min: number, max: number) {
 // Task card (the Bridge's plain-language task board — PRD Appendix I.2)
 // ---------------------------------------------------------------------------
 
+export const TaskSelectionSchema = z.object({
+  beta: z.boolean(),
+  reservedFor: z.string().optional(),
+  restriction: z.enum(['beta_invitation_required', 'direct_assignment_other',
+    'direct_assignment_incomplete', 'task_closed', 'github_required']).optional(),
+});
+
 export const TaskCardSchema = z.object({
   id: z.number().int(),
   title: z.string(),
   civilianSummary: z.string(),
   size: z.enum(SIZES),
   rewardClass: z.enum(REWARD_CLASSES),
-  tierFloor: z.enum(TIER_FLOORS),
+  tierFloor: z.enum(TIERS),
   status: z.enum(['open', 'claimed']),
   url: z.string(),
   labels: z.array(z.string()),
+  selection: TaskSelectionSchema.optional(),
   claimedBy: z.string().optional(),
   leaseEndsAt: z.string().optional(),
 });

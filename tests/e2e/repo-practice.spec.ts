@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
+import { serveTestTaskSource } from './helpers/task-source';
 import { demoSignIn } from './helpers/session';
 
 /**
@@ -26,6 +27,7 @@ async function goOffline(page: Page): Promise<string[]> {
     reached.push(route.request().url());
     return route.abort();
   });
+  await serveTestTaskSource(page);
   return reached;
 }
 

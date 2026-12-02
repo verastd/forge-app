@@ -139,6 +139,32 @@ test.describe('claiming, on the live build', () => {
     await expect(page.getByText(/practice/i)).toHaveCount(0);
   });
 
+  test('vetted beta selection opens a steward task and explains an exclusive reservation', async ({
+    page, context, baseURL,
+  }) => {
+    await signInAs(context, baseURL ?? '', IDENTITY);
+    await serviceDown(page);
+    await openBridge(page);
+    const task = { ...TASK, tierFloor: 'T3', size: 'M', selection: { beta: true } };
+    await serve(page, '**/bff/bridge/tasks', { tasks: [task] });
+    await serve(page, '**/bff/bridge/tasks/1', detail(task));
+    await page.goto('/contribute');
+    await expect(page.getByText('Open to beta contributors')).toBeVisible();
+    await page.getByRole('link', { name: task.civilianSummary }).click();
+    await expect(page.getByText('Suggested experience: T3')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Developer instructions' })).toHaveAttribute(
+      'href', 'https://github.com/verastd/forge-app/blob/main/AGENTS.md',
+    );
+    await expect(page.getByRole('button', { name: 'Claim this' })).toBeEnabled();
+
+    await serve(page, '**/bff/bridge/tasks/1', detail({
+      ...task, selection: { beta: true, reservedFor: 'another-dev', restriction: 'direct_assignment_other' },
+    }));
+    await page.reload();
+    await expect(page.getByText('Reserved for @another-dev')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Claim this' })).toBeDisabled();
+  });
+
   test('says so kindly when someone else got there first', async ({ page, context, baseURL }) => {
     await signInAs(context, baseURL ?? '', IDENTITY);
     await serviceDown(page);

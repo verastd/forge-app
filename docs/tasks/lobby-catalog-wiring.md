@@ -1,6 +1,6 @@
 # Task Spec: register catch, throw and wave in the behaviour catalog
 
-Issue: [verastd/forge-app#48](https://github.com/verastd/forge-app/issues/48) (draft until its acceptance tests merge and it is labelled `agent-ready` + `status:open`).
+Retired from the task board on December 2, 2026. Former issue [verastd/forge-app#48](https://github.com/verastd/forge-app/issues/48).
 
 ## Goal
 

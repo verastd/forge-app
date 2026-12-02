@@ -17,6 +17,7 @@ import { SIZES } from '@forge/shared';
 import type { Size, TaskCard as TaskCardType } from '@forge/shared';
 
 import { FilterChip } from '../../components/Chip';
+import { useSession } from '../../components/SessionProvider';
 import { TaskCard } from '../../components/TaskCard';
 import { fetchTasks } from '../../lib/api';
 import { SIZE_FILTER_LABEL } from '../../lib/format';
@@ -31,6 +32,8 @@ const FILTERS: ReadonlyArray<{ value: Filter; label: string }> = [
 ];
 
 export default function ContributePage() {
+  const { session } = useSession();
+  const viewer = session && !session.demo ? session.login : null;
   const [tasks, setTasks] = useState<TaskCardType[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -54,7 +57,7 @@ export default function ContributePage() {
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    void fetchTasks()
+    void fetchTasks(viewer !== null)
       .then((result) => {
         if (cancelled) {
           return;
@@ -63,8 +66,7 @@ export default function ContributePage() {
         setLoading(false);
       })
       .catch(() => {
-        // Live: an empty board is the truth. Fixtures here would invent tasks
-        // that nobody can actually claim.
+        // Keep an upstream failure distinct from a successfully loaded empty board.
         if (cancelled) {
           return;
         }
@@ -75,7 +77,7 @@ export default function ContributePage() {
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [attempt, viewer]);
 
   const retry = useCallback(() => {
     setAttempt((current) => current + 1);
@@ -107,19 +109,21 @@ export default function ContributePage() {
         </div>
       )}
 
-      <div className="row" role="group" aria-label="Filter tasks">
-        {FILTERS.map((option) => (
-          <FilterChip
-            key={option.value}
-            active={filter === option.value}
-            onClick={() => {
-              setFilter(option.value);
-            }}
-          >
-            {option.label}
-          </FilterChip>
-        ))}
-      </div>
+      {tasks.length > 0 && (
+        <div className="row" role="group" aria-label="Filter tasks">
+          {FILTERS.map((option) => (
+            <FilterChip
+              key={option.value}
+              active={filter === option.value}
+              onClick={() => {
+                setFilter(option.value);
+              }}
+            >
+              {option.label}
+            </FilterChip>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <div className="card" aria-busy="true">
@@ -149,7 +153,9 @@ export default function ContributePage() {
       ) : visible.length === 0 ? (
         <div className="card">
           <div className="empty">
-            Nothing matches that filter right now. Try &ldquo;All&rdquo; — new tasks land most weeks.
+            {tasks.length === 0
+              ? 'No tasks are available yet.'
+              : 'No tasks match this filter. Select All to see the full board.'}
           </div>
         </div>
       ) : (

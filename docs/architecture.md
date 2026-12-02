@@ -360,6 +360,19 @@ agent without copy and paste is [ADR-005](adr/ADR-005-agent-handoff.md).
   request. Replace the file atomically. A missing or expired configured
   credential pauses issue reads. Other GitHub reads keep their existing
   credential configuration.
+- Set `FORGE_TASKS_BETA=1` and the same comma-separated vetted GitHub
+  account IDs in `FORGE_TASKS_BETA_GITHUB_IDS` on the API and Foreman.
+  Invited contributors can choose open tasks of any supported size and tier.
+  Foreman still checks the live lease, contributor standing and concurrency
+  limit. Anyone can browse. A missing roster admits nobody during beta.
+- Direct assignment is independently opt-in for each stage. Set
+  `FORGE_TASKS_DIRECT_ASSIGNMENT_BETA=1` during beta or
+  `FORGE_TASKS_DIRECT_ASSIGNMENT_V1=1` during standard operation. Each switch
+  defaults off. While enabled, maintainers reserve a task by applying the
+  `direct-assignment` label and naming exactly one human GitHub assignee. Claims
+  compare that account’s immutable ID. An incomplete reservation needs a
+  maintainer to fix it. Ordinary assignees leave selection open. The website
+  and connector show the caller’s restrictions. The vetted roster stays private.
 - The task card and agent brief take the civilian summary and acceptance criteria
   from those named sections of an issue authored by the GitHub repository owner
   or a configured Forge admin. Fenced examples, comments, and unrelated sections

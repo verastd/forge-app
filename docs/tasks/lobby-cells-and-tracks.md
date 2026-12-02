@@ -1,6 +1,6 @@
 # Task Spec: object state per cell, on data tracks, subscribed by distance
 
-Issue: [verastd/forge-app#52](https://github.com/verastd/forge-app/issues/52) (draft until its acceptance tests merge and it is labelled `agent-ready` + `status:open`).
+Retired from the task board on December 2, 2026. Former issue [verastd/forge-app#52](https://github.com/verastd/forge-app/issues/52).
 
 ## Goal
 

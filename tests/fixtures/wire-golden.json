@@ -68,7 +68,8 @@
         "values": [
           "T0",
           "T1",
-          "T2"
+          "T2",
+          "T3"
         ]
       },
       "status": {
@@ -86,6 +87,11 @@
         "items": {
           "type": "string"
         }
+      },
+      "selection": {
+        "type": "object",
+        "ref": "TaskSelection",
+        "optional": true
       },
       "claimedBy": {
         "type": "string",
@@ -1371,6 +1377,26 @@
       },
       "created": {
         "type": "boolean"
+      }
+    },
+    "TaskSelection": {
+      "beta": {
+        "type": "boolean"
+      },
+      "reservedFor": {
+        "type": "string",
+        "optional": true
+      },
+      "restriction": {
+        "type": "enum",
+        "values": [
+          "beta_invitation_required",
+          "direct_assignment_other",
+          "direct_assignment_incomplete",
+          "task_closed",
+          "github_required"
+        ],
+        "optional": true
       }
     }
   }

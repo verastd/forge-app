@@ -7,7 +7,7 @@ import { Chip } from './Chip';
 import { RunEstimate } from './RunEstimate';
 import { useSession } from './SessionProvider';
 import { DEMO_IDENTITY } from '../lib/fixtures';
-import { rewardLabel, tierFloorLabel } from '../lib/format';
+import { rewardLabel, selectionLabel, tierFloorLabel } from '../lib/format';
 import { isDemoMode } from '../lib/mode';
 
 /**
@@ -26,6 +26,7 @@ export function TaskCard({ task }: { task: TaskCardType }) {
   const { session } = useSession();
   const reward = rewardLabel(task.rewardClass);
   const claimed = task.status === 'claimed';
+  const selection = selectionLabel(task);
   const me = isDemoMode() || session?.demo === true ? DEMO_IDENTITY : (session?.login ?? null);
   const mine = claimed && me !== null && task.claimedBy?.toLowerCase() === me.toLowerCase();
 
@@ -36,7 +37,7 @@ export function TaskCard({ task }: { task: TaskCardType }) {
         {claimed ? (
           <span className="deed-held">Held</span>
         ) : (
-          <span className="deed-open">Open</span>
+          <span className="deed-open">{task.selection?.reservedFor ? 'Reserved' : task.selection?.restriction ? 'Restricted' : 'Open'}</span>
         )}
       </p>
       <div>
@@ -50,7 +51,8 @@ export function TaskCard({ task }: { task: TaskCardType }) {
       <div className="task-chips">
         <RunEstimate size={task.size} />
         {reward !== null && <Chip tone="accent">{reward}</Chip>}
-        <Chip>{tierFloorLabel(task.tierFloor)}</Chip>
+        <Chip>{task.selection?.beta ? `Suggested experience: ${task.tierFloor}` : tierFloorLabel(task.tierFloor)}</Chip>
+        {selection && <Chip>{selection}</Chip>}
         {claimed && (
           <Chip tone="warn">
             {mine ? 'yours right now' : 'someone is on it'}

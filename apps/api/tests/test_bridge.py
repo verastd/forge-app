@@ -1176,26 +1176,10 @@ def test_fixture_tasks_carry_their_criteria() -> None:
     assert branch_name(1, tasks[0].title) == CSV_BRANCH
 
 
-def test_the_committed_tasks_are_the_real_task_specs() -> None:
-    """Production's fixtures/tasks.json is the Contribute board: the Task Specs posted as
-    issues on verastd/forge-app, mirrored from docs/tasks/. Each names its issue, carries
-    three criteria and the labels Foreman reads, and at least one is open to a T0 account
-    so a first contributor has something to claim."""
-    tasks = FixtureTaskSource().list_tasks()
-    assert [task.id for task in tasks] == [48, 49, 50, 51, 52]
-    for task in tasks:
-        assert task.url == f"https://github.com/verastd/forge-app/issues/{task.id}"
-        assert len(task.acceptanceCriteria) == 3
-        assert {
-            "agent-ready",
-            "status:open",
-            f"size:{task.size}",
-            f"tier-floor:{task.tierFloor}",
-        } <= set(task.labels)
-        assert (task.rewardClass == "none") == (
-            not any(label.startswith("bounty:") for label in task.labels)
-        )
-    assert any(task.tierFloor == "T0" and task.size in ("XS", "S") for task in tasks)
+def test_default_fixture_source_has_no_selectable_tasks() -> None:
+    source = FixtureTaskSource()
+    assert source.list_tasks() == []
+    assert source.get_task(49) is None
 
 
 def test_injected_practice_source_stays_isolated(client: TestClient, env: BridgeEnv) -> None:

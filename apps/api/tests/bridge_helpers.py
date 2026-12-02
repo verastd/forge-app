@@ -23,7 +23,7 @@ from forge_api.services.identity import Identity
 from .conftest import FakeClock
 
 #: The eight synthetic tasks the Bridge's tests run against (sizes, tiers and rewards
-#: chosen for the cases below). Production's fixtures/tasks.json holds the real Task Specs.
+#: chosen for the cases below). Production reads the repository's governed issues.
 TEST_TASKS = Path(__file__).resolve().parent / "fixtures" / "tasks.json"
 
 #: 32 bytes, so its base64 is a valid FORGE_VAULT_KEY. Tests only.

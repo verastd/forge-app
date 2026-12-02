@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable
 from typing import Any, cast
 
-from forge_api.models import PROGRESS_STAGES, BridgeStatus, ProgressStage, TaskCard
+from forge_api.models import PROGRESS_STAGES, BridgeStatus, ProgressStage, TaskCard, TaskSelection
 from forge_api.services import flags as flags_service
 from forge_api.services.bridge import (
     CLAIM_RATE_LIMIT,
@@ -25,6 +25,7 @@ from forge_api.services.bridge import (
     SUBMIT_LIMIT,
     Bridge,
     TaskFixture,
+    TaskSelectionPolicy,
     compare_url,
     iso,
     parse_pr_url,
@@ -209,6 +210,7 @@ def _explain(exc: ApiError, task_id: int | None, login: str) -> ToolError:
             "once. Finish one, or release it with release_task, first."
         ),
         "task_unlinked": "This proposal needs a maintainer to link a governed GitHub issue.",
+        "task_selection_unavailable": "A maintainer needs to check the task selection settings.",
         "authority_unavailable": "Foreman could not confirm this claim. Refresh and retry.",
         "claim_conflict": "The claim changed. Call get_task again for its current leaseId.",
         "tier_floor_t1": "This issue requires contributor tier T1 or higher.",
@@ -217,6 +219,9 @@ def _explain(exc: ApiError, task_id: int | None, login: str) -> ToolError:
         "tier_review_pending": "Your contributor tier is under review. Check your Foreman status.",
         "foreman_cooldown": "Your account is on cooldown. Check your Foreman status for its end.",
         "size_tier_required": "Your contributor tier does not yet cover tasks of this size.",
+        "beta_invitation_required": "This GitHub account needs a beta invitation.",
+        "direct_assignment_other": "This task is reserved for its named GitHub assignee.",
+        "direct_assignment_incomplete": "A maintainer needs to name one GitHub assignee.",
         "claim_denied": "Foreman declined the claim under this repository's contribution rules.",
         "claim_reconciliation_required": "A maintainer must reconcile a previous claim first.",
         "pull_link_pending": "Foreman has not linked this pull request to the claim yet.",
@@ -281,9 +286,27 @@ def _run(
 # --- shared text --------------------------------------------------------------------
 
 
+def _selection_text(selection: TaskSelection | None) -> str:
+    if selection is None:
+        return ""
+    if selection.restriction == "task_closed":
+        return "This task is closed."
+    if selection.restriction == "direct_assignment_incomplete":
+        return "A maintainer needs to set one GitHub assignee."
+    if selection.restriction == "beta_invitation_required":
+        return "This beta is open to vetted contributors."
+    if selection.restriction == "github_required":
+        return "Sign in using your GitHub account to claim."
+    if selection.reservedFor:
+        return f"Reserved for @{selection.reservedFor}."
+    return "Vetted beta contributors can choose any size or tier." if selection.beta else ""
+
+
 def _card_line(card: TaskCard) -> str:
     reward = f", reward {card.rewardClass}" if card.rewardClass != "none" else ""
-    state = f"claimed by {card.claimedBy}" if card.claimedBy else "open"
+    state = f"claimed by {card.claimedBy}" if card.claimedBy else card.status
+    if note := _selection_text(card.selection):
+        state += ". " + note
     return f"#{card.id} {card.title} (size {card.size}{reward}; {state}): {card.civilianSummary}"
 
 
@@ -347,7 +370,7 @@ def _list_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
         raise ToolError('filter must be "open", "mine" or "all".')
 
     def act(bridge: Bridge) -> ToolOutput:
-        cards = bridge.list_tasks().tasks
+        cards = bridge.list_tasks(ctx.identity).tasks
         mine = {lease.task_id for lease in bridge.store.held_by(ctx.identity.sub)}
         if which == "open":
             cards = [card for card in cards if card.status == "open"]
@@ -418,6 +441,10 @@ def _get_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
         fork = bridge.work_repo(ctx.identity)
         brief = bridge.brief_for(task, ctx.identity)
         lease, lease_line, link = _lease_state(bridge, task, ctx)
+        selection = TaskSelectionPolicy.for_viewer(ctx.identity).guidance(task, ctx.identity)
+        if lease.get("state") == "open" and selection:
+            note = _selection_text(selection)
+            lease_line = note if selection.restriction else f"{lease_line} {note}".strip()
         lines = [
             brief,
             "",
@@ -435,6 +462,7 @@ def _get_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
             "branch": branch,
             "fork": fork,
             "issueUrl": task.url,
+            **({"selection": selection.model_dump(exclude_none=True)} if selection else {}),
             "lease": lease,
         }
         if link is not None:

@@ -1,6 +1,6 @@
 # Task Spec: every behaviour's declared states, on screen
 
-Issue: [verastd/forge-app#49](https://github.com/verastd/forge-app/issues/49) (draft until its acceptance tests merge and it is labelled `agent-ready` + `status:open`).
+Completed in [verastd/forge-app#49](https://github.com/verastd/forge-app/issues/49).
 
 ## Goal
 

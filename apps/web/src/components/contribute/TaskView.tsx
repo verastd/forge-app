@@ -51,7 +51,7 @@ import {
   releaseTask,
 } from '../../lib/api';
 import { DEMO_IDENTITY, LEASE_HOURS_BY_SIZE } from '../../lib/fixtures';
-import { rewardLabel, tierFloorLabel } from '../../lib/format';
+import { rewardLabel, selectionLabel, tierFloorLabel } from '../../lib/format';
 import {
   describeClaimError,
   describeTaskError,
@@ -577,6 +577,8 @@ export function TaskView({
 
   const { task, acceptanceCriteria, brief, copy } = detail;
   const reward = rewardLabel(task.rewardClass);
+  const selection = selectionLabel(task);
+  const restricted = Boolean(task.selection?.restriction);
   const signInHref = `/signin?${new URLSearchParams({ next: `/contribute/task/${task.id}` }).toString()}`;
   const startRails = (rails?.rails ?? []).filter((rail) => rail.mode === 'start' && rail.enabled);
   const agentStart = flags?.agent_start === true;
@@ -617,7 +619,8 @@ export function TaskView({
         <div className="row" style={{ marginTop: 12 }}>
           <RunEstimate size={task.size} />
           {reward !== null && <Chip tone="accent">{reward}</Chip>}
-          <Chip>{tierFloorLabel(task.tierFloor)}</Chip>
+          <Chip>{task.selection?.beta ? `Suggested experience: ${task.tierFloor}` : tierFloorLabel(task.tierFloor)}</Chip>
+          {selection && !restricted && <Chip>{selection}</Chip>}
           {lease !== null && <LeaseCountdown leaseEndsAt={lease.leaseEndsAt} leaseHours={lease.leaseHours} />}
         </div>
       </div>
@@ -632,6 +635,13 @@ export function TaskView({
               <li key={criterion}>{criterion}</li>
             ))}
           </ul>
+        )}
+        {task.selection?.beta && (
+          <p>
+            <a href={task.url}>Task specification</a>
+            {' · '}
+            <a href="https://github.com/verastd/forge-app/blob/main/AGENTS.md">Developer instructions</a>
+          </p>
         )}
         <p className="faint">
           Your agent has to satisfy every line before a maintainer ever sees it. The checks decide, not
@@ -650,7 +660,9 @@ export function TaskView({
               agent pushed is still in your copy.
             </p>
           )}
-          {takenBy !== null ? (
+          {restricted && takenBy === null ? (
+            <p className="muted" role="status">{selection}</p>
+          ) : takenBy !== null ? (
             <p className="muted">
               {takenBy} is on this one right now. If they run out of time it comes back to the list.
             </p>
@@ -666,28 +678,28 @@ export function TaskView({
                 type="button"
                 className="btn btn-primary btn-lg"
                 onClick={onClaim}
-                disabled={claiming || takenBy !== null}
+                disabled={claiming || takenBy !== null || restricted}
                 aria-busy={claiming || undefined}
               >
                 {claiming && <span className="spinner" aria-hidden="true" />}
                 {claiming ? 'Claiming…' : 'Claim this'}
               </button>
             ) : (
-              takenBy === null && (
+              takenBy === null && !restricted && (
                 <Link href={signInHref} className="btn btn-primary btn-lg">
-                  Sign in to claim
+                  {task.selection?.reservedFor ? `Sign in as @${task.selection.reservedFor} to claim` : 'Sign in to claim'}
                 </Link>
               )
             )}
-            {takenBy !== null && (
+            {(takenBy !== null || restricted) && (
               <Link href="/contribute" className="btn btn-ghost">
                 Find another
               </Link>
             )}
           </div>
-          {!signedIn && takenBy === null && (
+          {!signedIn && takenBy === null && !restricted && (
             <p className="faint">
-              Anyone can look around. Claiming needs you signed in, so FORGE knows whose agent is on it.
+              {task.selection?.beta ? 'Sign in with your invited GitHub account to claim.' : 'Sign in with GitHub to claim this task.'}
             </p>
           )}
         </section>

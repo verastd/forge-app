@@ -1,6 +1,6 @@
 # Task Spec: a test that keeps every Task Spec's scope block parseable
 
-Issue: not yet posted.
+Retired before publication on December 2, 2026.
 
 ## Goal
 

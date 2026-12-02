@@ -102,6 +102,7 @@ from forge_api.models import (
     TaskCard,
     TaskDetail,
     TaskList,
+    TaskSelection,
     Tier,
     TierFloor,
 )
@@ -411,10 +412,13 @@ class TaskFixture:
     civilianSummary: str
     size: Size
     rewardClass: RewardClass
-    tierFloor: TierFloor
+    tierFloor: Tier
     url: str
     labels: list[str]
     acceptanceCriteria: list[str]
+    assignee_id: str | None = None
+    assignee_login: str | None = None
+    closed: bool = False
 
     def to_card(self, claimed_by: str | None = None, lease_ends_at: str | None = None) -> TaskCard:
         return TaskCard(
@@ -432,6 +436,50 @@ class TaskFixture:
         )
 
 
+@dataclass(frozen=True)
+class TaskSelectionPolicy:
+    beta: bool
+    assignment: bool
+    invited: bool
+
+    @classmethod
+    def for_viewer(cls, viewer: Identity | None) -> "TaskSelectionPolicy":
+        def enabled(name: str) -> bool:
+            value = os.getenv(name, "0")
+            if value not in ("0", "1"):
+                raise ApiError(503, {"error": "task_selection_unavailable"})
+            return value == "1"
+
+        beta = enabled("FORGE_TASKS_BETA")
+        assignment = enabled(
+            "FORGE_TASKS_DIRECT_ASSIGNMENT_BETA" if beta else "FORGE_TASKS_DIRECT_ASSIGNMENT_V1"
+        )
+        raw = os.getenv("FORGE_TASKS_BETA_GITHUB_IDS", "").strip()
+        ids = {item.strip() for item in raw.split(",")} if beta and raw else set()
+        if any(not re.fullmatch(r"[1-9][0-9]{0,15}", uid) or int(uid) > 2**53 - 1 for uid in ids):
+            raise ApiError(503, {"error": "task_selection_unavailable"})
+        return cls(beta, assignment, bool(viewer and viewer.github and viewer.sub in ids))
+
+    def guidance(self, task: TaskFixture, viewer: Identity | None) -> TaskSelection | None:
+        reserved = self.assignment and any(
+            label.lower() == "direct-assignment" for label in task.labels
+        )
+        if not (self.beta or reserved or task.closed):
+            return None
+        info = TaskSelection(beta=self.beta, reservedFor=task.assignee_login if reserved else None)
+        if task.closed:
+            info.restriction = "task_closed"
+        elif viewer is not None and not viewer.github:
+            info.restriction = "github_required"
+        elif viewer is not None and self.beta and not self.invited:
+            info.restriction = "beta_invitation_required"
+        elif reserved and task.assignee_id is None:
+            info.restriction = "direct_assignment_incomplete"
+        elif viewer is not None and reserved and task.assignee_id != viewer.sub:
+            info.restriction = "direct_assignment_other"
+        return info
+
+
 class TaskSource(Protocol):
     """The governed issue board or an isolated test source."""
 
@@ -441,8 +489,7 @@ class TaskSource(Protocol):
 
 
 class FixtureTaskSource:
-    """Reads the committed task list: the Task Specs posted as issues on verastd/forge-app,
-    mirrored from their reviewed copies in docs/tasks/ (issue text itself is never read)."""
+    """Load an explicitly supplied test inventory. The packaged legacy inventory is empty."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path or _FIXTURE_PATH
@@ -506,9 +553,11 @@ class GitHubTaskSource:
 
     def __init__(self) -> None:
         self._board_lock = threading.RLock()
-        self._board: tuple[Path, float, TaskList] | None = None
+        self._board: tuple[Path, float, list[tuple[TaskFixture, TaskCard]]] | None = None
 
-    def cached_board(self, path: Path, read: Callable[[], TaskList]) -> TaskList:
+    def cached_board(
+        self, path: Path, read: Callable[[], list[tuple[TaskFixture, TaskCard]]],
+    ) -> list[tuple[TaskFixture, TaskCard]]:
         # Share one refresh across simultaneous anonymous browser/connector board requests.
         with self._board_lock:
             cached = self._board
@@ -552,16 +601,24 @@ class GitHubTaskSource:
                 for prefix in ("size:", "tier-floor:", "bounty:")
             )
             tier = tier or "T0"  # Foreman assigns the entry tier to unlabeled tasks.
-            if size not in ("XS", "S", "M") or tier not in ("T0", "T1", "T2"):
+            if size not in ("XS", "S", "M") or tier not in TIER_ORDER:
                 continue
             if reward not in ("none", "R1", "R2", "R3", "R4"):
                 reward = "none"
             url = f"https://github.com/{UPSTREAM_REPO}/issues/{number}"
+            assignees = issue.get("assignees")
+            assignee = assignees[0] if isinstance(assignees, list) and len(assignees) == 1 else {}
+            if not (
+                isinstance(assignee, dict) and assignee.get("type") == "User"
+                and type(assignee.get("id")) is int and 0 < assignee["id"] <= 2**53 - 1
+                and is_valid_login(assignee.get("login"))
+            ):
+                assignee = {}
             summary, criteria = _issue_brief(issue, url)
             tasks.append(TaskFixture(
                 number, clean_text(title, 180), summary,
-                cast(Size, size), cast(RewardClass, reward), cast(TierFloor, tier), url, labels,
-                criteria,
+                cast(Size, size), cast(RewardClass, reward), cast(Tier, tier), url, labels,
+                criteria, str(assignee["id"]) if assignee else None, assignee.get("login"), closed,
             ))
         return tasks
 
@@ -1765,12 +1822,12 @@ class Bridge:
             )
         return task.to_card()
 
-    def list_tasks(self) -> TaskList:
-        def read() -> TaskList:
+    def list_tasks(self, viewer: Identity | None = None) -> TaskList:
+        def read() -> list[tuple[TaskFixture, TaskCard]]:
             tasks = self.source.list_tasks()
             current = self.store.current_leases(task.id for task in tasks)
             now = self.store.now()
-            cards: list[TaskCard] = []
+            cards: list[tuple[TaskFixture, TaskCard]] = []
             for task in tasks:
                 lease = current.get(task.id)
                 # The GitHub inventory already projects Foreman's label for every issue in
@@ -1784,21 +1841,27 @@ class Bridge:
                         lease = self.confirmed_lease(task.id)
                     except ApiError as exc:
                         if exc.payload["error"] == "already_shipped":
-                            cards.append(self._card(task, lease, now))
+                            cards.append((task, self._card(task, lease, now)))
                             continue
                         if exc.payload["error"] not in ("claim_reconciliation_required",
                                                        "task_unlinked"):
                             raise
-                        cards.append(task.to_card().model_copy(update={
+                        cards.append((task, task.to_card().model_copy(update={
                             "status": "claimed",
                             "civilianSummary": "A maintainer is reconciling this task's history.",
-                        }))
+                        })))
                         continue
-                cards.append(self._card(task, lease, now))
-            return TaskList(tasks=cards)
-        if isinstance(self.source, GitHubTaskSource):
-            return self.source.cached_board(self.store.db.path, read)
-        return read()
+                cards.append((task, self._card(task, lease, now)))
+            return cards
+        # Only the public GitHub inventory and lease projections are cached. Apply the
+        # two stage-specific switches and the verified viewer after every cache lookup.
+        rows = (self.source.cached_board(self.store.db.path, read)
+                if isinstance(self.source, GitHubTaskSource) else read())
+        policy = TaskSelectionPolicy.for_viewer(viewer)
+        return TaskList(tasks=[
+            card.model_copy(update={"selection": policy.guidance(task, viewer)})
+            for task, card in rows
+        ])
 
     def card(self, task: TaskFixture) -> TaskCard:
         return self._card(task, self.confirmed_lease(task.id), self.store.now())
@@ -1872,7 +1935,9 @@ class Bridge:
             and lease.is_active(self.store.now())
         )
         return TaskDetail(
-            task=self._card(task, lease, self.store.now()),
+            task=self._card(task, lease, self.store.now()).model_copy(update={
+                "selection": TaskSelectionPolicy.for_viewer(identity).guidance(task, identity),
+            }),
             acceptanceCriteria=list(task.acceptanceCriteria),
             branch=branch,
             brief=self.brief_for(task, identity),
@@ -1916,7 +1981,13 @@ class Bridge:
                 leaseEndsAt=iso(lease.effective_end(self.store.now())),
                 leaseId=self.store.foreman_id(lease),
             )
-        if TIER_ORDER.index(task.tierFloor) > TIER_ORDER.index(caller_tier(identity)):
+        policy = TaskSelectionPolicy.for_viewer(identity)
+        access = policy.guidance(task, identity)
+        if access and access.restriction:
+            raise ApiError(403, {"error": access.restriction})
+        if not policy.beta and TIER_ORDER.index(task.tierFloor) > TIER_ORDER.index(
+            caller_tier(identity)
+        ):
             raise ApiError(403, {"error": "tier_too_low", "tierFloor": task.tierFloor})
         current = self.store.latest(task.id)
         if (

@@ -219,3 +219,78 @@ def test_authority_refuses_insecure_or_malformed_origins(
     monkeypatch.setenv("FOREMAN_BRIDGE_TOKEN", "k" * 32)
     with pytest.raises(ApiError, match="authority_unavailable"):
         foreman.endpoint()
+
+
+def test_selection_is_personalized_after_inventory_cache(
+    client: TestClient, auth_headers: AuthHeaders, live: Authority, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = svc.get_github_reads()
+    task = issue(81, "DIRECT-assignment", "tier-floor:T3")
+    task["assignees"] = [{"id": int(USER.sub), "login": USER.login, "type": "User"}]
+    monkeypatch.setattr(reads, "governed_issues", lambda: [task])
+    monkeypatch.setattr(reads, "governed_issue", lambda _: task)
+    monkeypatch.setenv("FORGE_TASKS_DIRECT_ASSIGNMENT_V1", "1")
+    monkeypatch.setenv("FORGE_TASKS_BETA_GITHUB_IDS", f"{USER.sub}, {OTHER.sub}")
+    me, other = auth_headers(USER.sub, USER.login), auth_headers(OTHER.sub, OTHER.login)
+
+    def access(headers: dict[str, str]) -> dict[str, Any] | None:
+        reply = client.get("/api/bridge/tasks", headers=headers)
+        assert reply.headers["Cache-Control"] == "private, no-store"
+        card = reply.json()["tasks"][0]
+        assert OTHER.sub not in str(card)
+        return card.get("selection")
+
+    # Standard reservation is bound to the GitHub ID even after a username changes hands.
+    assert access(me) == {"beta": False, "reservedFor": USER.login}
+    assert access(auth_headers(OTHER.sub, USER.login)) == {
+        "beta": False, "reservedFor": USER.login, "restriction": "direct_assignment_other",
+    }
+    monkeypatch.setenv("FORGE_TASKS_BETA", "1")
+    assert access(other) == {"beta": True}
+    assert access({}) == {"beta": True}
+    assert access(auth_headers("123", "visitor")) == {
+        "beta": True, "restriction": "beta_invitation_required",
+    }
+    monkeypatch.setenv("FORGE_TASKS_DIRECT_ASSIGNMENT_BETA", "1")
+    assert access(other) == {
+        "beta": True, "reservedFor": USER.login, "restriction": "direct_assignment_other",
+    }
+    detail = client.get("/api/bridge/tasks/81", headers=me).json()["task"]
+    assert detail["selection"] == {"beta": True, "reservedFor": USER.login}
+    assert detail["tierFloor"] == "T3"
+    monkeypatch.delenv("FORGE_TASKS_BETA_GITHUB_IDS")
+    assert access(me)["restriction"] == "beta_invitation_required"  # type: ignore[index]
+    monkeypatch.delenv("FORGE_TASKS_BETA")
+    monkeypatch.delenv("FORGE_TASKS_DIRECT_ASSIGNMENT_V1")
+    assert access(other) is None
+
+
+@pytest.mark.parametrize("assignees", [
+    [], [{"id": 1, "login": "someone", "type": "Bot"}],
+    [{"id": "1", "login": "someone", "type": "User"}],
+    [{"id": 1, "login": "a", "type": "User"}, {"id": 2, "login": "b", "type": "User"}],
+])
+def test_ambiguous_reservation_requires_a_maintainer(
+    monkeypatch: pytest.MonkeyPatch, assignees: list[dict[str, object]],
+) -> None:
+    monkeypatch.setenv("FORGE_TASKS_DIRECT_ASSIGNMENT_V1", "1")
+    reserved = {**issue(81, "direct-assignment"), "assignees": assignees}
+    restricted, = svc.GitHubTaskSource._tasks([reserved])
+    unrestricted, = svc.GitHubTaskSource._tasks([{**issue(), "assignees": assignees}])
+    policy = svc.TaskSelectionPolicy.for_viewer(USER)
+    assert policy.guidance(unrestricted, USER) is None
+    assert policy.guidance(restricted, USER).restriction == "direct_assignment_incomplete"
+
+
+@pytest.mark.parametrize("setting,bad", [
+    ("FORGE_TASKS_BETA", "yes"), ("FORGE_TASKS_DIRECT_ASSIGNMENT_BETA", "on"),
+    ("FORGE_TASKS_BETA_GITHUB_IDS", "1001,typo"), ("FORGE_TASKS_BETA_GITHUB_IDS", "01"),
+    ("FORGE_TASKS_BETA_GITHUB_IDS", "9007199254740992"),
+])
+def test_invalid_policy_configuration_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, setting: str, bad: str,
+) -> None:
+    monkeypatch.setenv("FORGE_TASKS_BETA", "1")
+    monkeypatch.setenv(setting, bad)
+    with pytest.raises(ApiError, match="task_selection_unavailable"):
+        svc.TaskSelectionPolicy.for_viewer(USER)

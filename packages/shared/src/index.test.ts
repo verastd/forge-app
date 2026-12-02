@@ -261,7 +261,7 @@ describe('TaskCardSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('rejects a tierFloor of T3 (only T0/T1/T2 are valid floors)', () => {
+  it('accepts the T3 floor from a governed upstream issue', () => {
     const result = TaskCardSchema.safeParse({
       id: 45,
       title: 'x',
@@ -273,7 +273,7 @@ describe('TaskCardSchema', () => {
       url: 'https://example.com',
       labels: [],
     });
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it('rejects an unknown status', () => {
@@ -315,8 +315,8 @@ describe('SIZES / REWARD_CLASSES / TIERS / TIER_FLOORS', () => {
     expect(TIER_FLOORS).toEqual(['T0', 'T1', 'T2']);
   });
 
-  it('a task card takes exactly the tier floors', () => {
-    expect(TaskCardSchema.shape.tierFloor.options).toEqual([...TIER_FLOORS]);
+  it('an external task card accepts all Foreman tiers', () => {
+    expect(TaskCardSchema.shape.tierFloor.options).toEqual([...TIERS]);
   });
 });
 

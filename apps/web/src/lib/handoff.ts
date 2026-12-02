@@ -230,12 +230,20 @@ function common(code: string): string | null {
       return 'Your account is on cooldown. Your Foreman status shows when you can claim again.';
     case 'size_tier_required':
       return 'Your contributor tier does not yet cover tasks of this size.';
+    case 'beta_invitation_required':
+      return 'This GitHub account needs a beta invitation to claim tasks.';
+    case 'direct_assignment_other':
+      return 'This task is reserved for its named GitHub assignee.';
+    case 'direct_assignment_incomplete':
+      return 'A maintainer needs to name one GitHub assignee for this task.';
     case 'claim_denied':
       return 'Foreman declined this action under the repository’s contribution rules.';
     case 'claim_conflict':
       return 'This claim changed. Refresh the task to see who holds it now.';
     case 'authority_unavailable':
       return 'Foreman could not confirm the claim. Refresh to see whether the action went through.';
+    case 'task_selection_unavailable':
+      return 'A maintainer needs to check the task selection settings.';
     case 'task_source_unavailable':
       return 'The task board could not reach GitHub. Try again shortly.';
     case 'pull_link_pending':

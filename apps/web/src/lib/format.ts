@@ -6,7 +6,7 @@
  * contribution" (PRD §4.9, Appendix I).
  */
 
-import type { BridgeStage, RewardClass, Size, Tier } from '@forge/shared';
+import type { BridgeStage, RewardClass, Size, TaskCard, Tier } from '@forge/shared';
 
 /* --- dates and numbers ----------------------------------------------------- */
 
@@ -163,6 +163,19 @@ export const TIER_FLOOR_LABEL: Record<string, string> = {
 
 export function tierFloorLabel(tierFloor: string): string {
   return `${tierFloor} · ${TIER_FLOOR_LABEL[tierFloor] ?? 'open to everyone'}`;
+}
+
+export function selectionLabel(task: TaskCard): string | null {
+  const access = task.selection;
+  if (!access) return null;
+  switch (access.restriction) {
+    case 'task_closed': return 'This task is closed.';
+    case 'direct_assignment_incomplete': return 'Waiting for a maintainer to name one assignee.';
+    case 'beta_invitation_required': return 'A beta invitation is required for this GitHub account.';
+    case 'github_required': return 'Sign in with GitHub to claim this task.';
+  }
+  if (access.reservedFor) return `Reserved for @${access.reservedFor}`;
+  return access.beta ? 'Open to beta contributors' : null;
 }
 
 export const TIER_NAME: Record<Tier, string> = {

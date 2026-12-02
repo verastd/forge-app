@@ -78,6 +78,7 @@ from forge_api.models import (
     TaskCard,
     TaskDetail,
     TaskList,
+    TaskSelection,
     VoteRequest,
 )
 
@@ -88,6 +89,7 @@ GOLDEN = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "wire-gold
 WIRE_MODELS: list[type[BaseModel]] = [
     FlagConfig,
     TaskCard,
+    TaskSelection,
     TaskList,
     ClaimRequest,
     RailMeta,

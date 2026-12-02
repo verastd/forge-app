@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
-import apiTasks from '../../apps/api/src/forge_api/fixtures/tasks.json';
-import { TASK_FIXTURES } from '../../apps/web/src/lib/fixtures';
+import { serveTestTaskSource, TASK_FIXTURES } from './helpers/task-source';
 import { COPY_STEP, compileBrief } from '../../packages/shared/dist/index.js';
 import { demoSignIn } from './helpers/session';
 
@@ -23,7 +22,10 @@ import { demoSignIn } from './helpers/session';
 /** Force the offline path so every assertion holds with or without the API up. */
 async function goOffline(page: Page): Promise<void> {
   await page.route('**/api/**', (route) => route.abort());
+  await serveTestTaskSource(page);
 }
+
+test.beforeEach(async ({ page }) => { await goOffline(page); });
 
 /** The practice app has to say so, on every screen that can invent data. */
 const DEMO_BANNER = 'Demo mode — this is practice data. Nothing here is real or saved.';
@@ -488,15 +490,19 @@ test.describe('/me for the practice account', () => {
   });
 });
 
-test.describe('the offline task fixtures', () => {
-  // No browser: `lib/fixtures.ts` against the API's `tasks.json`, every field,
-  // compared as the API serves a task: it adds `status` from its lease store.
-  // Neither side carries a dollar amount. (Moved here from the retired
-  // handoff-golden.spec.ts.)
-  test('match the API fixtures field for field', () => {
-    const served = apiTasks.map((task) => ({ ...task, status: 'open' }));
-    expect(apiTasks.some((task) => 'rewardUsd' in task)).toBe(false);
-    expect(TASK_FIXTURES.map((task) => task.id)).toEqual([48, 49, 50, 51, 52]);
-    expect(TASK_FIXTURES).toStrictEqual(served);
-  });
+test('an empty practice inventory has no task links or filters', async ({ page }) => {
+  await page.route('**/api/bridge/tasks', (route) => route.abort());
+  await page.goto('/contribute');
+  await expect(page.getByText('No tasks are available yet.')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Filter tasks' })).toHaveCount(0);
+  await expect(page.locator('a[href^="/contribute/task/"]')).toHaveCount(0);
+});
+
+test('a removed task cannot be claimed from a saved link', async ({ page }) => {
+  await page.route('**/api/bridge/tasks/49', (route) =>
+    route.fulfill({ status: 404, json: { error: 'task_not_found' } }),
+  );
+  await page.goto('/contribute/task/49');
+  await expect(page.getByRole('heading', { name: "This task doesn't exist (any more)" })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Claim this' })).toHaveCount(0);
 });

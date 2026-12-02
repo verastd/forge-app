@@ -1,6 +1,6 @@
 # Task Spec: move the Upland data app's build spec into docs, without the laptop paths
 
-Issue: not yet posted.
+Retired before publication on December 2, 2026.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # Task Spec: the module map stops saying apps/web has no unit tests
 
-Issue: not yet posted.
+Retired before publication on December 2, 2026.
 
 ## Goal
 

@@ -67,8 +67,7 @@ src/forge_api/
     ledger/            the Upland Ledger gateway: allowlist.py (the routes) and gateway.py (the call)
   tools/live_rails.py  runs one start rail outside the web app (docs/live-tests.md)
   tools/house_eval.py  the house model's eval on tests/fixtures/house-eval/ (real calls, --yes)
-  fixtures/tasks.json  8 agent-ready starter tasks (PRD H.3): the Bridge's checked-in tasks,
-                       listed before the ones published from proposals
+  fixtures/tasks.json  Empty legacy inventory. The live board reads governed GitHub issues.
 ```
 
 **Robot avatars** (`services/avatars.py`, behind `lobby_avatars`) keep each member's

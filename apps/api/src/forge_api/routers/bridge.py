@@ -95,12 +95,14 @@ def rails(bridge: BridgeDep, user: MaybeUser) -> RailList:
 
 
 @_gated.get("/tasks", response_model=TaskList, response_model_exclude_none=True)
-def list_tasks(bridge: BridgeDep) -> TaskList:
-    return bridge.list_tasks()
+def list_tasks(bridge: BridgeDep, user: MaybeUser, response: Response) -> TaskList:
+    response.headers["Cache-Control"] = "private, no-store"
+    return bridge.list_tasks(user)
 
 
 @_gated.get("/tasks/{task_id}", response_model=TaskDetail, response_model_exclude_none=True)
-def task_detail(task_id: int, bridge: BridgeDep, user: MaybeUser) -> TaskDetail:
+def task_detail(task_id: int, bridge: BridgeDep, user: MaybeUser, response: Response) -> TaskDetail:
+    response.headers["Cache-Control"] = "private, no-store"
     return bridge.task_detail(task_id, user)
 
 

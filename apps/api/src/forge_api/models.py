@@ -273,6 +273,16 @@ class FlagConfig(BaseModel):
     upland_ledger: bool
 
 
+class TaskSelection(BaseModel):
+    """Selection guidance for the caller. Foreman checks the actual claim."""
+    beta: bool
+    reservedFor: str | None = None
+    restriction: Literal[
+        "beta_invitation_required", "direct_assignment_other", "direct_assignment_incomplete",
+        "task_closed", "github_required",
+    ] | None = None
+
+
 class TaskCard(BaseModel):
     """A Bridge task card: an Issue rendered in plain language (PRD I.2, Browse row)."""
 
@@ -281,10 +291,11 @@ class TaskCard(BaseModel):
     civilianSummary: str
     size: Size
     rewardClass: RewardClass
-    tierFloor: TierFloor
+    tierFloor: Tier
     status: TaskStatus
     url: str
     labels: list[str]
+    selection: TaskSelection | None = None
     claimedBy: str | None = None
     leaseEndsAt: str | None = None
 

@@ -50,7 +50,7 @@ import {
   upstreamPullRequest,
 } from '../../apps/web/src/lib/handoff';
 import { launchLinks } from '../../apps/web/src/lib/launch';
-import { TASK_FIXTURES } from '../../apps/web/src/lib/fixtures';
+import { TASK_FIXTURES } from './helpers/task-source';
 import { PRACTICE_COPY, localClaim, localCopy, localDispatch, localReview, localStatus, localTaskDetail, stageFor } from '../../apps/web/src/lib/offline';
 import { plantPracticeSession, signInAs } from './helpers/session';
 
