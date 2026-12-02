@@ -225,7 +225,7 @@ export function failureOf(error: unknown): { code: string } & ApiErrorExtra {
  * nothing changed.
  */
 export function mayHaveHappened(error: unknown): boolean {
-  if (error instanceof ApiError) return error.code === 'upstream_timeout';
+  if (error instanceof ApiError) return error.code === 'upstream_timeout' || error.code === 'authority_unavailable';
   if (!(error instanceof RequestError)) return false;
   return error.status === undefined || (error.status >= 500 && error.status <= 599);
 }
@@ -419,7 +419,7 @@ export async function fetchProfile(): Promise<Loaded<ContributorProfile>> {
  * Claim → lease countdown. Throws {@link ConflictError} when someone beat you
  * to it (or you hold too many), anything else when the claim did not land.
  */
-export async function claimTask(taskId: number): Promise<Loaded<ClaimResponse>> {
+export async function claimTask(taskId: number, operationId?: string): Promise<Loaded<ClaimResponse>> {
   if (isDemoMode()) {
     const task = requireTask(taskId);
     const restriction = task.selection?.restriction ??
@@ -433,7 +433,7 @@ export async function claimTask(taskId: number): Promise<Loaded<ClaimResponse>> 
     return degradedResult(claim);
   }
   return {
-    data: await call(`${BFF_BRIDGE}/claim`, ClaimResponseSchema, postJson({ taskId }), WRITE_TIMEOUT_MS),
+    data: await call(`${BFF_BRIDGE}/claim`, ClaimResponseSchema, postJson({ taskId, operationId }), WRITE_TIMEOUT_MS),
     degraded: false,
   };
 }

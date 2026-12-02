@@ -237,6 +237,8 @@ export const TaskDetailSchema = z.object({
    * can't tell (no copy yet, GitHub unreachable) and for everyone else.
    */
   canSendForReview: z.boolean().optional(),
+  /** Foreman-backed tasks identify the holder by verified account ID. */
+  viewerHoldsClaim: z.boolean().optional(),
 });
 export type TaskDetail = z.infer<typeof TaskDetailSchema>;
 
@@ -365,6 +367,7 @@ export type DispatchResult = z.infer<typeof DispatchResultSchema>;
 
 export const ClaimRequestSchema = z.object({
   taskId: z.number().int(),
+  operationId: characters(1, 128).optional(),
 });
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 

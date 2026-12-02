@@ -362,6 +362,7 @@ class TaskDetail(BaseModel):
     # Holder only: the task's branch in their copy is ahead of verastd/forge-app main and
     # no open (or merged) pull request is known for the claim. Absent when unknown.
     canSendForReview: bool | None = None
+    viewerHoldsClaim: bool | None = None
 
 
 class ForkStatus(BaseModel):
@@ -444,6 +445,7 @@ class DispatchResult(BaseModel):
 
 class ClaimRequest(BaseModel):
     taskId: int
+    operationId: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ReleaseRequest(BaseModel):

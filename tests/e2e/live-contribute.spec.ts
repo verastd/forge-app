@@ -122,6 +122,47 @@ function href(page: Page, name: string): Promise<string | null> {
 }
 
 test.describe('claiming, on the live build', () => {
+  test('retries a pending browser claim with its original operation ID and recognizes the GitHub holder after a rename', async ({
+    page, context, baseURL,
+  }) => {
+    await signInAs(context, baseURL ?? '', IDENTITY);
+    await serviceDown(page);
+    await openBridge(page);
+    let claimed = false;
+    const ids: string[] = [];
+    const renamed = { ...MINE, claimedBy: 'renamed-account' };
+    await page.route('**/bff/bridge/tasks/1', route => route.fulfill({
+      json: { ...detail(claimed ? renamed : TASK), viewerHoldsClaim: claimed },
+    }));
+    await serve(page, '**/bff/bridge/rails', rails());
+    await serve(page, '**/bff/bridge/status/1', status({ holder: renamed.claimedBy, leaseId: 5 }));
+    await page.route('**/bff/bridge/claim', async route => {
+      ids.push(route.request().postDataJSON().operationId);
+      if (ids.length === 1) {
+        await route.fulfill({ status: 503, json: { error: 'authority_unavailable' } });
+        return;
+      }
+      claimed = true;
+      await route.fulfill({ json: { ...CLAIM, claimedBy: renamed.claimedBy, leaseId: 5 } });
+    });
+    await page.goto('/contribute/task/1');
+    const button = page.getByRole('button', { name: 'Claim this' });
+    await button.click();
+    await expect(page.getByText(/may have gone through/)).toBeVisible();
+    await button.click();
+    const handoff = page.getByRole('heading', { name: 'Your agent', exact: true });
+    await expect(handoff).toBeVisible();
+    expect(ids[0]).toBeTruthy();
+    expect(ids).toEqual([ids[0], ids[0]]);
+    await page.reload();
+    await expect(handoff).toBeVisible();
+    // A different account with the holder's displayed login cannot resume it.
+    await serve(page, '**/bff/bridge/tasks/1', { ...detail(MINE), viewerHoldsClaim: false });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: TASK.civilianSummary })).toBeVisible();
+    await expect(handoff).toHaveCount(0);
+  });
+
   test('signed out, the task reads from the API and the claim is "Sign in to claim"', async ({ page }) => {
     await serviceDown(page);
     await openBridge(page);
