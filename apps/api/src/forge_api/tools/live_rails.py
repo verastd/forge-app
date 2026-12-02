@@ -1,15 +1,13 @@
 """Live-test one start rail outside the web app (docs/live-tests.md).
 
     cd apps/api
-    uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task 1
-    uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task 1 --check
-    uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task 1 --go
+    uv run python -m forge_api.tools.live_rails --rail jules --login LOGIN --task ISSUE
+    uv run python -m forge_api.tools.live_rails --rail jules --login LOGIN --task ISSUE --check
+    uv run python -m forge_api.tools.live_rails --rail jules --login LOGIN --task ISSUE --go
 
-With neither flag it is a dry run: it prints the requests the rail would send, with every
-credential masked, and sends nothing. `--check` makes the cheapest signed-in read the
-vendor offers (Jules lists its sources and looks for the fork), proving the key and the
-repository connection without starting anything. `--go` really starts a session on the
-test account and prints its link.
+A dry run reads the governed issue, masks credentials and prints the planned vendor requests.
+Use `--check` for a signed-in vendor read to verify the key and fork.
+Use `--go` to start a vendor session on the test account and print its link.
 
 Credentials come only from these environment variables and are never printed:
 JULES_API_KEY, CURSOR_API_KEY, DEVIN_API_KEY + DEVIN_ORG_ID, OPENHANDS_API_KEY,
@@ -29,6 +27,7 @@ import httpx
 from forge_api.models import START_RAILS, StartRail
 from forge_api.services.bridge import get_task_source
 from forge_api.services.brief import branch_name, compile_brief, is_valid_login
+from forge_api.services.errors import ApiError
 from forge_api.services.rail_adapters import (
     AdapterError,
     AdapterRequest,
@@ -61,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rail", required=True, choices=START_RAILS, help="the start rail")
     parser.add_argument("--login", required=True, help="GitHub login that owns the fork")
-    parser.add_argument("--task", required=True, type=int, help="FORGE task number, e.g. 1")
+    parser.add_argument("--task", required=True, type=int, help="governed GitHub issue number")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="read-only call proving key + fork")
     mode.add_argument("--go", action="store_true", help="really start a session")
@@ -155,9 +154,17 @@ def main(
     if not is_valid_login(args.login):
         say(f"--login {args.login!r} isn't a GitHub login.")
         return EXIT_USAGE
-    task = get_task_source().get_task(args.task)
+    try:
+        task = get_task_source().get_task(args.task)
+    except ApiError:
+        say("The governed task source could not be read. Check the GitHub connection and retry.")
+        return EXIT_VENDOR
     if task is None:
         say(f"There's no FORGE task #{args.task} in the task source.")
+        return EXIT_USAGE
+
+    if task.closed:
+        say(f"FORGE task #{args.task} is closed. Choose an open task from the board.")
         return EXIT_USAGE
 
     credential, missing = credential_from_env(rail, environ)
@@ -194,7 +201,7 @@ def main(
             return EXIT_OK
         if missing:
             say("Not set: " + ", ".join(missing) + " (placeholders shown below).")
-        say("Dry run: nothing is sent. --check makes a read-only call; --go starts it.")
+        say("Dry run: no request is sent to the rail. Use --check to verify or --go to start.")
         for number, call in enumerate(adapter.plan(request), start=1):
             say()
             say(f"{number}. {call.purpose}")

@@ -30,12 +30,12 @@ against real GitHub with a test account.
   account.
 - **A checkout of `forge-app`** with `make setup` done. The commands below
   run from its root.
-- **Task 49** is one of the API's checked-in tasks (the Task Specs posted as
-  issues, the only task source) and the T0 task, so the test account can claim it (tasks above T0
-  can't be claimed by anyone yet). Claiming a task you already hold changes
-  nothing, but once you let it go, or its 48 hours run out, the same
-  account can't claim it again for 24 hours: keep the claim between tests,
-  or use a second test account.
+- **Choose a current governed issue** from the live Contribute board for the
+  test account. Use its actual issue number for `TASK_ID` in the examples.
+  Before starting a live rail, claim that issue with the same GitHub account.
+  In beta the account needs a beta invitation. Use an open task that is
+  available to that account. An empty board means these tests must wait for
+  a maintainer to publish suitable work.
 - **Keys go in environment variables, typed in, never pasted anywhere
   else.** Not into a chat, an issue, a pull request or a file in the repo.
   `read -rs` keeps a key out of your shell history and off the screen:
@@ -52,13 +52,13 @@ start rail outside the web app:
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task 49          # dry run
-uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task 49 --check  # read only
-uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task 49 --go     # starts it
+uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task "$TASK_ID"          # dry run
+uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task "$TASK_ID" --check  # read only
+uv run python -m forge_api.tools.live_rails --rail <id> --login <login> --task "$TASK_ID" --go     # starts it
 ```
 
 With neither flag it prints the request it would send, with the credential
-masked, and sends nothing. `--check` makes the cheapest signed-in read the
+masked. It reads the issue from GitHub and makes no vendor call. `--check` makes the cheapest signed-in read the
 vendor offers, to prove the key and the repository connection without
 starting anything. `--go` really starts a session and prints its link. It
 reads credentials only from these variables and never prints one:
@@ -111,12 +111,12 @@ one-time token, which the web app does as soon as the start answers?
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail copilot --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail copilot --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail copilot --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail copilot --login <login> --task "$TASK_ID" --go
 ```
 
 Part B, FORGE's own path, the one contributors take: with `agent_start` on
-and `FORGE_START_RAILS=copilot`, sign in as the test account, claim task 49,
+and `FORGE_START_RAILS=copilot`, sign in as the test account, claim the selected task,
 press "Start GitHub Copilot", approve GitHub's one-time authorization
 (GitHub may skip its page if the account approved FORGE before), and come
 back to the task page. Do this on a local or preview deployment if you
@@ -125,7 +125,7 @@ button while those two settings are on, so keep the window short and turn
 them off again until the test has passed.
 
 **Look at.** The session link, and the fork's Agents tab: which branch
-Copilot pushes to (the brief asks for `task/1-<slug>`), whether it opens a
+Copilot pushes to (the brief asks for `task/<issue-number>-<slug>`), whether it opens a
 pull request and where (in the fork, or against `verastd/forge-app`), and
 whose Copilot credits and Actions minutes it used. After part B, check that
 no GitHub token was stored: a dump of the state database
@@ -164,14 +164,14 @@ and write on the fork), in `GITHUB_USER_TOKEN`.
 **Run.**
 
 1. In the browser, as the test account, comment on the draft pull request:
-   `@claude` followed by the brief for task 49 (from
-   `GET /api/bridge/tasks/1/brief?login=<login>` on the API). Then the same
+   `@claude` followed by the brief for the selected task (from
+   `GET /api/bridge/tasks/<issue-number>/brief?login=<login>` on the API). Then the same
    with `@codex`.
 2. Post the same comment through the API, as FORGE would:
 
    ```sh
    gh api repos/<login>/forge-app/issues/<pull request number>/comments \
-     -f body="@claude $(curl -s "<API>/api/bridge/tasks/1/brief?login=<login>")"
+     -f body="@claude $(curl -s "<API>/api/bridge/tasks/$TASK_ID/brief?login=<login>")"
    ```
 
    with `GH_TOKEN="$GITHUB_USER_TOKEN"` set for that command, and again
@@ -202,8 +202,8 @@ installed on the fork, and an API key from
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail jules --login <login> --task "$TASK_ID" --go
 ```
 
 `--check` lists the account's Jules sources and should find
@@ -237,7 +237,7 @@ Connectors, press +, then Add custom connector with the URL
 `https://forge-app-eta-mocha.vercel.app/mcp`, then Connect: sign in with
 GitHub as the test account and press Allow.
 
-**Run.** On the Contribute page, claim task 49 and press "Claude Code on the
+**Run.** On the Contribute page, claim the selected task and press "Claude Code on the
 web", then send. Once the repo includes `.mcp.json`, repeat with the
 claude.ai connector removed (Customize → Connectors), to see whether
 `.mcp.json` works alone, and whether the session asks to approve it or to
@@ -271,7 +271,7 @@ Customizations → Installed MCP Servers for `forge`, without adding it by
 hand. Press Authenticate next to it, sign in with GitHub as the test
 account, copy the code your browser shows at the end, paste it back into
 Customizations and press Submit.
-Ask the default agent "Start FORGE task #1". Then pick the `forge` agent in
+Ask the default agent "Start FORGE task #<issue-number>". Then pick the `forge` agent in
 the agent list and ask again. Repeat in the CLI (`agy` in the fork, then
 `/mcp`) and the IDE.
 
@@ -294,8 +294,8 @@ Cursor with access to the fork, and an API key from
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail cursor --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail cursor --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail cursor --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail cursor --login <login> --task "$TASK_ID" --go
 ```
 
 **Look at.** The agent at the printed link: the branch it works on, and
@@ -315,8 +315,8 @@ access to the fork, and from <https://app.devin.ai/settings> an API key in
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail devin --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail devin --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail devin --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail devin --login <login> --task "$TASK_ID" --go
 ```
 
 **Look at.** The session at the printed link: the branch, the pull request,
@@ -337,8 +337,8 @@ connected with access to the fork, and an API key from its settings in
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail openhands --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail openhands --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail openhands --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail openhands --login <login> --task "$TASK_ID" --go
 ```
 
 **Look at.** The conversation at the printed link: the repository and
@@ -361,8 +361,8 @@ in `CLAUDE_ROUTINE_URL` and its token in `CLAUDE_ROUTINE_TOKEN`.
 
 ```sh
 cd apps/api
-uv run python -m forge_api.tools.live_rails --rail claude-routine --login <login> --task 49 --check
-uv run python -m forge_api.tools.live_rails --rail claude-routine --login <login> --task 49 --go
+uv run python -m forge_api.tools.live_rails --rail claude-routine --login <login> --task "$TASK_ID" --check
+uv run python -m forge_api.tools.live_rails --rail claude-routine --login <login> --task "$TASK_ID" --go
 ```
 
 A routine has no read-only call, so `--check` can prove little more than
@@ -529,19 +529,16 @@ attestation, and does the task page then follow it like any other?
   one: on production, everyone who holds a task gets the three steps while
   those two settings are there.
 - The test account, signed in to FORGE with GitHub, with no fork of
-  `verastd/forge-app` yet (see Before you start), holding task 49.
+  `verastd/forge-app` yet (see Before you start), holding the selected task.
 - An agent that can push to the test account's repositories. Claude Code
   on the web with the test account's GitHub connected (test 4) is the
   simplest; any Open my agent rail will do.
-- If Foreman runs on forge-app, its G0 will close the test's pull request
-  as "task #1 is not claimed" and ledger a strike against the test account,
-  because Bridge claims aren't Foreman's `/claim` leases yet (ADR-008).
-  That is a known gap, not this test failing: everything below can still
-  be read on the closed pull request.
+- Confirm the task page and GitHub show the same claimant before opening
+  the test pull request. Foreman checks the claim when the pull request arrives.
 
 **Run.**
 
-1. **Get started.** As the test account, open `/contribute/task/1`. Step 1,
+1. **Get started.** As the test account, open `/contribute/task/<issue-number>`. Step 1,
    "Your copy", says "FORGE makes your own copy of FORGE's code on GitHub
    for your agent to work in. GitHub asks you once to allow it." Open
    "What's this?" and read it, then press **Get started**. GitHub's
@@ -555,20 +552,20 @@ attestation, and does the task page then follow it like any other?
    Your agent can work in it now.", and step 1 reads "Your copy is ready:
    <login>/forge-app, up to date just now." with the name linking to GitHub.
    On GitHub, `<login>/forge-app` exists, "forked from
-   verastd/forge-app", with `main` and the task's branch `task/1-<slug>`
+   verastd/forge-app", with `main` and the task's branch `task/<issue-number>-<slug>`
    and no other branch, and the branch's latest commit is the one at the
    top of `verastd/forge-app`'s `main`. The task page's timeline ("Where
    it is") has "FORGE set up your copy, <login>/forge-app, and the branch
-   task/1-<slug>."; signed out, that line isn't there.
+   task/<issue-number>-<slug>."; signed out, that line isn't there.
 3. **GitHub asks once.** Press **Refresh your copy**. GitHub should send
    you straight back without its page: write down whether it showed it
    again. The note says the copy is ready, the branch hasn't moved, and the
    timeline has no second line.
 4. **Open my agent.** In step 2, "Your agent", press an Open my agent link.
    The brief it opens with says "Work in your copy, <login>/forge-app (a
-   fork of verastd/forge-app), on the branch task/1-<slug>." and that "the
+   fork of verastd/forge-app), on the branch task/<issue-number>-<slug>." and that "the
    person sends it for review from the task page". Ask the agent to do the
-   task, commit to `task/1-<slug>` in the copy and push, without opening a
+   task, commit to `task/<issue-number>-<slug>` in the copy and push, without opening a
    pull request. Keep the change small (it needn't finish the task), and
    away from tests that already exist and from the protected paths in
    `.github/forge-protocol.json` (`apps/web/src/lib/api.ts` is one), or
@@ -590,9 +587,9 @@ attestation, and does the task page then follow it like any other?
    *in checks*, and the timeline has "Sent for review: pull request #N."
 8. **The pull request.** On GitHub, against `verastd/forge-app` `main`:
    - opened by the test account (its login and avatar, not FORGE's and not
-     a bot's), from `<login>:task/1-<slug>`, titled `[#1] Polish the CSV
-     export in the Data app`, with edits by maintainers allowed;
-   - its description starts with `Closes #1`, then `## Tests` with the
+     a bot's), from `<login>:task/<issue-number>-<slug>`, titled
+     `[#<issue-number>] <task title>`, with edits by maintainers allowed;
+   - its description starts with `Closes #<issue-number>`, then `## Tests` with the
      checked line "I did not modify or delete any existing file under
      `tests/acceptance/` or any other pre-existing test. Any new tests I
      added are new files, not edits to existing ones. FORGE checked the

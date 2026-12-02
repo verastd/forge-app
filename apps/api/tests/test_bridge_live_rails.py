@@ -3,11 +3,14 @@ credential is ever printed, whatever the vendor sends back."""
 
 import io
 import json
+from dataclasses import replace
 from typing import Any
 
 import httpx
 import pytest
 
+from forge_api.services import bridge
+from forge_api.services.errors import ApiError
 from forge_api.services.rail_adapters.base import RailCredential
 from forge_api.tools import live_rails
 from forge_api.tools.live_rails import Masker, credential_from_env, main
@@ -20,13 +23,19 @@ from .bridge_helpers import (
     JULES_KEY,
     ROUTINE_TOKEN,
     ROUTINE_URL,
+    TEST_TASKS,
     FakeVendor,
     json_response,
     vendor_ok,
 )
 
 LOGIN = "octo-contributor"
-BASE = ["--login", LOGIN, "--task", "49"]
+BASE = ["--login", LOGIN, "--task", "1"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_task_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bridge, "_source", bridge.FixtureTaskSource(TEST_TASKS))
 
 
 def run(
@@ -61,10 +70,28 @@ def test_help_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_a_bad_login_or_task_exits_2() -> None:
-    code, out, _ = run(["--rail", "jules", "--login", "bad_login", "--task", "49"])
+    code, out, _ = run(["--rail", "jules", "--login", "bad_login", "--task", "1"])
     assert code == 2 and "isn't a GitHub login" in out
     code, out, _ = run(["--rail", "jules", "--login", LOGIN, "--task", "999"])
     assert code == 2 and "no FORGE task #999" in out
+
+
+def test_closed_task_and_unavailable_inventory_never_start_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = bridge.get_task_source()
+    task = source.get_task(1)
+    assert task is not None
+    monkeypatch.setattr(source, "get_task", lambda _: replace(task, closed=True))
+    code, out, vendor = run(["--rail", "jules", *BASE, "--go"])
+    assert code == 2 and "is closed" in out and not vendor.requests
+
+    def unavailable(_: int) -> None:
+        raise ApiError(503, {"error": "task_source_unavailable"})
+
+    monkeypatch.setattr(source, "get_task", unavailable)
+    code, out, vendor = run(["--rail", "jules", *BASE, "--go"])
+    assert code == 1 and "could not be read" in out and not vendor.requests
 
 
 def test_a_dry_run_sends_nothing_and_masks_the_key() -> None:
@@ -75,7 +102,7 @@ def test_a_dry_run_sends_nothing_and_masks_the_key() -> None:
     assert "x-goog-api-key: <JULES_API_KEY>" in out
     assert "GET https://jules.googleapis.com/v1alpha/sources?pageSize=100" in out
     assert "POST https://jules.googleapis.com/v1alpha/sessions" in out
-    assert "Dry run: nothing is sent." in out
+    assert "Dry run: no request is sent to the rail." in out
     body = out[out.index("{") : out.rindex("}") + 1]
     assert json.loads(body)["automationMode"] == "AUTO_CREATE_PR"
 
@@ -228,4 +255,4 @@ def test_the_module_entry_point(
         warnings.simplefilter("ignore", RuntimeWarning)
         runpy.run_module("forge_api.tools.live_rails", run_name="__main__")
     assert caught.value.code == 0
-    assert "Dry run: nothing is sent." in capsys.readouterr().out
+    assert "Dry run: no request is sent to the rail." in capsys.readouterr().out
