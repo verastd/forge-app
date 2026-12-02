@@ -31,6 +31,7 @@ export const DEFAULT_FLAGS: FlagConfig = {
   house_spec: false,
   lobby_avatars: false,
   upland_ledger: false,
+  creator_studio: false,
 };
 
 /**

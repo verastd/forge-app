@@ -116,6 +116,7 @@ describe('FlagConfigSchema', () => {
     house_spec: true,
     lobby_avatars: true,
     upland_ledger: true,
+    creator_studio: false,
   };
 
   /** ALL_ON without `name`: a config written before that flag existed. */
@@ -138,6 +139,7 @@ describe('FlagConfigSchema', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     });
     expect(result.success).toBe(true);
   });
@@ -168,6 +170,7 @@ describe('FlagConfigSchema', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     });
     expect(result.success).toBe(false);
   });
@@ -192,6 +195,7 @@ describe('FlagConfigSchema', () => {
       'house_spec',
       'lobby_avatars',
       'upland_ledger',
+      'creator_studio',
     ]);
     expect(Object.keys(FlagConfigSchema.shape)).toEqual([...FLAG_NAMES]);
   });

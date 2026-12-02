@@ -39,11 +39,13 @@ from forge_api.routers import (
     notifications,
     oauth,
     proposals,
+    studio,
     upland,
     upland_scrape,
 )
 from forge_api.services import house as house_service
 from forge_api.services import proposals as proposals_service
+from forge_api.services import studio_validation
 from forge_api.services.errors import ApiError
 
 #: `next dev` (3000) and the Playwright web server (3100). Staging/production
@@ -114,7 +116,7 @@ ALLOWED_ORIGINS = allowed_origins()
 
 #: Routes whose every error is flat JSON, `{"error": ...}`, request validation included:
 #: the Bridge, and the consent page's calls to the OAuth server.
-FLAT_ERROR_PREFIXES = ("/api/bridge", "/api/oauth")
+FLAT_ERROR_PREFIXES = ("/api/bridge", "/api/oauth", "/api/studio")
 #: A request body nested deeper than this is refused outright (400 invalid_request).
 MAX_BODY_DEPTH = 32
 
@@ -212,6 +214,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     house assumes one worker per database: run the API as one process, never with
     `--workers N`."""
     loops = [asyncio.create_task(proposals_service.run_ticker(), name="proposals-ticker")]
+    loops.append(asyncio.create_task(studio_validation.run(), name="studio-validation"))
     if house_service.worker_enabled():
         loops.append(asyncio.create_task(house_service.run_worker(), name="house-worker"))
     try:
@@ -276,6 +279,7 @@ app.include_router(upland.router)
 app.include_router(upland_scrape.router)
 app.include_router(ledger.router)
 app.include_router(oauth.router)
+app.include_router(studio.router)
 app.include_router(mcp.router)
 app.include_router(members.router)
 app.include_router(proposals.router)

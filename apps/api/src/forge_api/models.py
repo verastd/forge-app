@@ -271,6 +271,7 @@ class FlagConfig(BaseModel):
     # The Upland Ledger gateway (/api/ledger/*): an allowlist of reads, and the analytics
     # query, forwarded to the ledger at UPLAND_LEDGER_URL.
     upland_ledger: bool
+    creator_studio: bool
 
 
 class TaskSelection(BaseModel):

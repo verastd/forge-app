@@ -9,5 +9,6 @@
   "proposals": true,
   "house_spec": true,
   "lobby_avatars": true,
-  "upland_ledger": true
+  "upland_ledger": true,
+  "creator_studio": false
 }

@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Forge private creator job and submission, proposed v1",
+  "oneOf": [
+    {"$ref": "#/$defs/job"},
+    {"$ref": "#/$defs/signedManifest"},
+    {"$ref": "#/$defs/inventory"},
+    {"$ref": "#/$defs/finalize"},
+    {"$ref": "#/$defs/signedReceipt"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "signature": {"type": "string", "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"},
+    "path": {
+      "type": "string",
+      "maxLength": 240,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$"
+    },
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "revisionId", "digest"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "revisionId": {"$ref": "#/$defs/id"},
+        "digest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "revisionId", "inventoryDigest"],
+      "properties": {
+        "kind": {"enum": ["starter", "approved_revision"]},
+        "revisionId": {"$ref": "#/$defs/id"},
+        "inventoryDigest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxFileBytes", "maxFiles", "maxSubmissionBytes", "maxReadBytes"],
+      "properties": {
+        "maxFileBytes": {"type": "integer", "minimum": 1, "maximum": 49152},
+        "maxFiles": {"type": "integer", "minimum": 1, "maximum": 50},
+        "maxSubmissionBytes": {"type": "integer", "minimum": 1, "maximum": 524288},
+        "maxReadBytes": {"type": "integer", "minimum": 1, "maximum": 32768}
+      }
+    },
+    "filesPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["writeRoots", "extensions", "requiredPaths"],
+      "properties": {
+        "writeRoots": {"type": "array", "items": {"$ref": "#/$defs/path"}, "minItems": 1, "maxItems": 50, "uniqueItems": true},
+        "extensions": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^\\.[a-z0-9]{1,12}$"},
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "requiredPaths": {"type": "array", "items": {"$ref": "#/$defs/path"}, "minItems": 1, "maxItems": 50, "uniqueItems": true}
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "issuer",
+        "keyId",
+        "issuedAt",
+        "tenantId",
+        "projectId",
+        "jobId",
+        "propertyId",
+        "ownershipEpoch",
+        "brief",
+        "base",
+        "sdk",
+        "template",
+        "context",
+        "assetRights",
+        "validationProfile",
+        "capabilities",
+        "filePolicy",
+        "limits",
+        "acceptance",
+        "schemaVersion",
+        "hostPolicy"
+      ],
+      "properties": {
+        "type": {"const": "forge.creator.manifest.v1"},
+        "issuer": {"$ref": "#/$defs/id"},
+        "keyId": {"$ref": "#/$defs/id"},
+        "issuedAt": {"$ref": "#/$defs/utc"},
+        "tenantId": {"$ref": "#/$defs/id"},
+        "projectId": {"$ref": "#/$defs/id"},
+        "jobId": {"$ref": "#/$defs/id"},
+        "propertyId": {"$ref": "#/$defs/id"},
+        "ownershipEpoch": {"$ref": "#/$defs/id"},
+        "brief": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "base": {"$ref": "#/$defs/base"},
+        "sdk": {"$ref": "#/$defs/pin"},
+        "template": {"$ref": "#/$defs/pin"},
+        "context": {"$ref": "#/$defs/pin"},
+        "assetRights": {"$ref": "#/$defs/pin"},
+        "validationProfile": {"$ref": "#/$defs/pin"},
+        "capabilities": {"type": "array", "items": {"$ref": "#/$defs/id"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+        "filePolicy": {"$ref": "#/$defs/filesPolicy"},
+        "limits": {"$ref": "#/$defs/limits"},
+        "acceptance": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1, "maxLength": 512},
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "schemaVersion": {"const": "1.0"},
+        "hostPolicy": {"$ref": "#/$defs/pin"}
+      }
+    },
+    "signedManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest", "manifestDigest", "signature"],
+      "properties": {
+        "manifest": {"$ref": "#/$defs/manifest"},
+        "manifestDigest": {"$ref": "#/$defs/digest"},
+        "signature": {"$ref": "#/$defs/signature"}
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"enum": ["ready", "drafting", "submitted", "validating", "validation_rejected", "validation_unavailable", "preview_requested", "preview_ready", "awaiting_approval", "activation_pending", "active"]}}},
+          "then": {"required": ["manifestDigest"]}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["submitted", "validating", "validation_rejected", "validation_unavailable", "preview_requested", "preview_ready", "awaiting_approval", "activation_pending", "active"]}}},
+          "then": {"required": ["latestReceiptId", "currentSubmissionId"]}
+        },
+        {
+          "if": {"properties": {"state": {"const": "drafting"}}},
+          "then": {"required": ["currentSubmissionId"]}
+        }
+      ],
+      "required": [
+        "type",
+        "tenantId",
+        "projectId",
+        "propertyId",
+        "ownershipEpoch",
+        "jobId",
+        "createdBy",
+        "createdAt",
+        "state",
+        "stateRevision",
+        "schemaVersion"
+      ],
+      "properties": {
+        "type": {"const": "forge.creator.job.v1"},
+        "tenantId": {"$ref": "#/$defs/id"},
+        "projectId": {"$ref": "#/$defs/id"},
+        "propertyId": {"$ref": "#/$defs/id"},
+        "ownershipEpoch": {"$ref": "#/$defs/id"},
+        "jobId": {"$ref": "#/$defs/id"},
+        "createdBy": {"$ref": "#/$defs/id"},
+        "createdAt": {"$ref": "#/$defs/utc"},
+        "state": {
+          "enum": [
+            "awaiting_context",
+            "ready",
+            "drafting",
+            "submitted",
+            "validating",
+            "validation_rejected",
+            "validation_unavailable",
+            "preview_requested",
+            "preview_ready",
+            "awaiting_approval",
+            "activation_pending",
+            "active",
+            "cancelled",
+            "revoked",
+            "superseded",
+            "expired"
+          ]
+        },
+        "stateRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "manifestDigest": {"$ref": "#/$defs/digest"},
+        "latestReceiptId": {"$ref": "#/$defs/id"},
+        "schemaVersion": {"const": "1.0"},
+        "currentSubmissionId": {"$ref": "#/$defs/id"}
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "bytes", "digest"],
+      "properties": {
+        "path": {"$ref": "#/$defs/path"},
+        "bytes": {"type": "integer", "minimum": 0, "maximum": 49152},
+        "digest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "files", "schemaVersion"],
+      "properties": {
+        "type": {"const": "forge.creator.inventory.v1"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/file"}, "minItems": 0, "maxItems": 50},
+        "schemaVersion": {"const": "1.0"}
+      }
+    },
+    "finalize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "jobId",
+        "submissionId",
+        "manifestDigest",
+        "expectedBaseRevisionId",
+        "expectedDraftRevision",
+        "expectedInventoryDigest",
+        "idempotencyKey",
+        "schemaVersion"
+      ],
+      "properties": {
+        "type": {"const": "forge.creator.finalize.v1"},
+        "jobId": {"$ref": "#/$defs/id"},
+        "expectedBaseRevisionId": {"$ref": "#/$defs/id"},
+        "expectedDraftRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "expectedInventoryDigest": {"$ref": "#/$defs/digest"},
+        "idempotencyKey": {"$ref": "#/$defs/id"},
+        "schemaVersion": {"const": "1.0"},
+        "submissionId": {"$ref": "#/$defs/id"},
+        "manifestDigest": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "submission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "tenantId",
+        "projectId",
+        "jobId",
+        "manifestDigest",
+        "baseRevisionId",
+        "inventoryDigest",
+        "schemaVersion"
+      ],
+      "properties": {
+        "type": {"const": "forge.creator.submission.v1"},
+        "tenantId": {"$ref": "#/$defs/id"},
+        "projectId": {"$ref": "#/$defs/id"},
+        "jobId": {"$ref": "#/$defs/id"},
+        "manifestDigest": {"$ref": "#/$defs/digest"},
+        "baseRevisionId": {"$ref": "#/$defs/id"},
+        "inventoryDigest": {"$ref": "#/$defs/digest"},
+        "schemaVersion": {"const": "1.0"}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "issuer",
+        "keyId",
+        "sealedAt",
+        "receiptId",
+        "submissionId",
+        "sealedDraftRevision",
+        "submittedBy",
+        "channel",
+        "propertyId",
+        "ownershipEpoch",
+        "submission",
+        "submissionDigest",
+        "fileCount",
+        "totalBytes",
+        "validationProfileDigest",
+        "schemaVersion"
+      ],
+      "properties": {
+        "type": {"const": "forge.creator.receipt.v1"},
+        "issuer": {"$ref": "#/$defs/id"},
+        "keyId": {"$ref": "#/$defs/id"},
+        "sealedAt": {"$ref": "#/$defs/utc"},
+        "receiptId": {"$ref": "#/$defs/id"},
+        "submissionId": {"$ref": "#/$defs/id"},
+        "sealedDraftRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "submittedBy": {"$ref": "#/$defs/id"},
+        "channel": {"enum": ["studio", "mcp"]},
+        "propertyId": {"$ref": "#/$defs/id"},
+        "ownershipEpoch": {"$ref": "#/$defs/id"},
+        "submission": {"$ref": "#/$defs/submission"},
+        "submissionDigest": {"$ref": "#/$defs/digest"},
+        "fileCount": {"type": "integer", "minimum": 1, "maximum": 50},
+        "totalBytes": {"type": "integer", "minimum": 0, "maximum": 524288},
+        "validationProfileDigest": {"$ref": "#/$defs/digest"},
+        "schemaVersion": {"const": "1.0"},
+        "parentSubmissionId": {"$ref": "#/$defs/id"}
+      }
+    },
+    "signedReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt", "receiptDigest", "signature"],
+      "properties": {
+        "receipt": {"$ref": "#/$defs/receipt"},
+        "receiptDigest": {"$ref": "#/$defs/digest"},
+        "signature": {"$ref": "#/$defs/signature"}
+      }
+    }
+  }
+}

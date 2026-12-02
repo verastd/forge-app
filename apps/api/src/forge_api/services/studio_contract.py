@@ -1,0 +1,299 @@
+"""Canonical bytes, bounded source and signed intake records for the private Studio."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from forge_api.services.errors import ApiError
+
+Doc = dict[str, Any]
+Ref = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
+DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?")
+
+
+def fail(status: int, error: str) -> ApiError:
+    return ApiError(status, {"error": error}, headers={"Cache-Control": "no-store"})
+
+
+class Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Pin(Wire):
+    id: Ref
+    revisionId: Ref
+    digest: Digest
+
+
+class Starter(Wire):
+    """Installed privately by the operator for the selected parcel and validated SDK."""
+
+    propertyId: Ref
+    sdk: Pin
+    template: Pin
+    context: Pin
+    assetRights: Pin
+    validationProfile: Pin
+    hostPolicy: Pin
+    acceptance: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
+        min_length=1, max_length=32
+    )
+    source: dict[str, str]
+    requiredPaths: list[str] = Field(min_length=1, max_length=50)
+    writeRoots: list[str] = Field(min_length=1, max_length=50)
+    extensions: list[str] = Field(min_length=1, max_length=50)
+
+
+class Finalize(Wire):
+    type: Literal["forge.creator.finalize.v1"]
+    schemaVersion: Literal["1.0"]
+    jobId: Ref
+    submissionId: Ref
+    manifestDigest: Digest
+    expectedBaseRevisionId: Ref
+    expectedDraftRevision: int = Field(ge=1, le=9007199254740991)
+    expectedInventoryDigest: Digest
+    idempotencyKey: Ref
+
+
+def canonical(value: object) -> bytes:
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")
+    except (ValueError, UnicodeError) as exc:
+        raise fail(422, "invalid_text") from exc
+
+
+def digest(raw: bytes) -> str:
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def doc_hash(value: object) -> str:
+    return digest(canonical(value))
+
+
+def new_id() -> str:
+    return uuid4().hex
+
+
+def timestamp() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def env_key(name: str) -> bytes:
+    try:
+        raw = base64.b64decode(os.environ[name], validate=True)
+        if len(raw) != 32:
+            raise ValueError
+        return raw
+    except (KeyError, ValueError) as exc:
+        raise fail(503, "studio_key_unavailable") from exc
+
+
+def pack(job: str, data: Doc) -> bytes:
+    nonce = os.urandom(12)
+    cipher = AESGCM(env_key("FORGE_STUDIO_STORAGE_KEY"))
+    return nonce + cipher.encrypt(nonce, canonical(data), job.encode())
+
+
+def unpack(job: str, raw: bytes) -> Doc:
+    cipher = AESGCM(env_key("FORGE_STUDIO_STORAGE_KEY"))
+    out: Doc = json.loads(cipher.decrypt(raw[:12], raw[12:], job.encode()))
+    return out
+
+
+def signed(name: str, body: Doc) -> Doc:
+    key = Ed25519PrivateKey.from_private_bytes(env_key("FORGE_STUDIO_SIGNING_KEY"))
+    key_id = os.environ.get("FORGE_STUDIO_KEY_ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", key_id):
+        raise fail(503, "studio_key_unavailable")
+    body = {**body, "issuer": "forge-app", "keyId": key_id}
+    raw = canonical(body)
+    sig = base64.urlsafe_b64encode(key.sign(raw)).rstrip(b"=").decode()
+    return {name: body, name + "Digest": digest(raw), "signature": sig}
+
+
+def inventory(source: dict[str, str]) -> Doc:
+    files = []
+    total = 0
+    for path, text in sorted(source.items()):
+        try:
+            raw = text.encode("utf-8")
+        except UnicodeError as exc:
+            raise fail(422, "invalid_text") from exc
+        if "\x00" in text:
+            raise fail(422, "invalid_text")
+        total += len(raw)
+        if len(raw) > 49152 or total > 524288 or len(source) > 50:
+            raise fail(413, "source_limit")
+        files.append({"path": path, "bytes": len(raw), "digest": digest(raw)})
+    return {"type": "forge.creator.inventory.v1", "schemaVersion": "1.0", "files": files}
+
+
+def validate_path(path: str) -> None:
+    if (
+        len(path) > 240
+        or not PATH.fullmatch(path)
+        or any(part.endswith(".") or DEVICE.fullmatch(part) for part in path.split("/"))
+    ):
+        raise fail(422, "invalid_path")
+
+
+def check_edit(path: str, policy: Doc, existing: dict[str, str]) -> None:
+    validate_path(path)
+    if not any(path.startswith(root + "/") for root in policy["writeRoots"]) or (
+        Path(path).suffix not in policy["extensions"]
+    ):
+        raise fail(422, "path_outside_policy")
+    folded = path.lower()
+    for other in existing:
+        key = other.lower()
+        if other != path and (
+            key == folded or key.startswith(folded + "/") or folded.startswith(key + "/")
+        ):
+            raise fail(422, "invalid_path")
+
+
+def starter_for(property_id: str) -> Starter:
+    try:
+        starter = Starter.model_validate_json(Path(os.environ["FORGE_STUDIO_STARTER"]).read_bytes())
+        if starter.propertyId != property_id:
+            raise fail(403, "property_outside_pilot")
+        for root in starter.writeRoots:
+            validate_path(root)
+        if not set(starter.extensions) <= {".js", ".css", ".json", ".html", ".ts", ".txt", ".md"}:
+            raise ValueError
+        if not set(starter.requiredPaths) <= starter.source.keys():
+            raise ValueError
+        inventory(starter.source)
+        for path in starter.source:
+            validate_path(path)
+        return starter
+    except (ValueError, ValidationError, OSError, KeyError) as exc:
+        raise fail(503, "starter_unavailable") from exc
+
+
+def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str) -> Doc:
+    pins = starter.model_dump(
+        include={
+            "sdk",
+            "template",
+            "context",
+            "assetRights",
+            "validationProfile",
+            "hostPolicy",
+            "acceptance",
+        }
+    )
+    job_id, project_id, submission_id = new_id(), new_id(), new_id()
+    now = timestamp()
+    manifest = signed(
+        "manifest",
+        {
+            "type": "forge.creator.manifest.v1",
+            "schemaVersion": "1.0",
+            **pins,
+            "issuedAt": now,
+            "tenantId": tenant,
+            "projectId": project_id,
+            "jobId": job_id,
+            "propertyId": starter.propertyId,
+            "ownershipEpoch": epoch,
+            "brief": brief,
+            "base": {
+                "kind": "starter",
+                "revisionId": starter.template.revisionId,
+                "inventoryDigest": doc_hash(inventory(starter.source)),
+            },
+            "filePolicy": {
+                "writeRoots": sorted(set(starter.writeRoots)),
+                "extensions": sorted(set(starter.extensions)),
+                "requiredPaths": sorted(set(starter.requiredPaths)),
+            },
+            "capabilities": [],
+            "limits": {
+                "maxFileBytes": 49152,
+                "maxFiles": 50,
+                "maxSubmissionBytes": 524288,
+                "maxReadBytes": 32768,
+            },
+        },
+    )
+    job = {
+        "type": "forge.creator.job.v1",
+        "schemaVersion": "1.0",
+        "tenantId": tenant,
+        "projectId": project_id,
+        "jobId": job_id,
+        "propertyId": starter.propertyId,
+        "ownershipEpoch": epoch,
+        "createdBy": actor,
+        "createdAt": now,
+        "state": "drafting",
+        "stateRevision": 1,
+        "manifestDigest": manifest["manifestDigest"],
+        "currentSubmissionId": submission_id,
+    }
+    return {"job": job, "signedManifest": manifest, "source": starter.source, "draftRevision": 1}
+
+
+def seal(data: Doc, request: Finalize, actor: str) -> Doc:
+    job = data["job"]
+    manifest = data["signedManifest"]["manifest"]
+    inv = inventory(data["source"])
+    if (
+        request.jobId != job["jobId"]
+        or request.submissionId != job["currentSubmissionId"]
+        or request.manifestDigest != job["manifestDigest"]
+        or request.expectedBaseRevisionId != manifest["base"]["revisionId"]
+        or request.expectedDraftRevision != data["draftRevision"]
+        or request.expectedInventoryDigest != doc_hash(inv)
+    ):
+        raise fail(409, "stale_submission")
+    if not set(manifest["filePolicy"]["requiredPaths"]) <= data["source"].keys():
+        raise fail(422, "missing_deliverables")
+    submission = {
+        "type": "forge.creator.submission.v1",
+        "schemaVersion": "1.0",
+        **{k: job[k] for k in ("tenantId", "projectId", "jobId", "manifestDigest")},
+        "baseRevisionId": request.expectedBaseRevisionId,
+        "inventoryDigest": request.expectedInventoryDigest,
+    }
+    return signed(
+        "receipt",
+        {
+            "type": "forge.creator.receipt.v1",
+            "schemaVersion": "1.0",
+            "sealedAt": timestamp(),
+            "receiptId": new_id(),
+            "submissionId": request.submissionId,
+            "sealedDraftRevision": request.expectedDraftRevision,
+            "submittedBy": actor,
+            "channel": "studio",
+            **(
+                {"parentSubmissionId": data["parentSubmissionId"]}
+                if "parentSubmissionId" in data
+                else {}
+            ),
+            "propertyId": job["propertyId"],
+            "ownershipEpoch": job["ownershipEpoch"],
+            "submission": submission,
+            "submissionDigest": doc_hash(submission),
+            "fileCount": len(inv["files"]),
+            "totalBytes": sum(f["bytes"] for f in inv["files"]),
+            "validationProfileDigest": manifest["validationProfile"]["digest"],
+        },
+    )

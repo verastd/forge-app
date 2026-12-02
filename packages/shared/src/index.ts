@@ -28,6 +28,7 @@ export const FLAG_NAMES = [
   'house_spec',
   'lobby_avatars',
   'upland_ledger',
+  'creator_studio',
 ] as const;
 export type FlagName = (typeof FLAG_NAMES)[number];
 
@@ -56,6 +57,7 @@ export const FlagConfigSchema = z.object({
    * forwards an allowlist of reads (and the analytics query) to the ledger behind it.
    */
   upland_ledger: z.boolean(),
+  creator_studio: z.boolean(),
 });
 export type FlagConfig = z.infer<typeof FlagConfigSchema>;
 

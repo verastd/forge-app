@@ -1,0 +1,297 @@
+"""Private Studio through the API using two signed members and synthetic parcel evidence."""
+
+import base64
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from forge_api.services import studio_host as host
+from forge_api.services import studio_validation as validator
+from forge_api.services.state import get_state_db, reset_state_db
+from forge_api.services.studio_contract import canonical, doc_hash, fail, inventory
+
+V = json.loads(
+    (Path(__file__).resolve().parents[3] / "docs/creator-job-v1/vectors.json").read_text("utf8")
+)
+ROUTE = "/api/studio"
+CODE = "a" * 43
+
+
+def proof(operation="context", **fields):
+    now = datetime.now(UTC).replace(microsecond=0)
+    return {
+        "version": 1,
+        "decision": "allow",
+        "relationship": "owner",
+        "operation": operation,
+        "subjectRef": "subject-owner",
+        "propertyRef": "property-test",
+        "ownerEpoch": "epoch-7",
+        "blklot": "7247028",
+        "evidenceRef": "test-check",
+        "observedAt": now.isoformat().replace("+00:00", "Z"),
+        "expiresAt": (now + timedelta(seconds=30)).isoformat().replace("+00:00", "Z"),
+        **fields,
+    }
+
+
+@pytest.fixture
+def setup(monkeypatch, tmp_path, auth_headers):
+    m = V["signedManifest"]["manifest"]
+    starter = {
+        k: m[k]
+        for k in (
+            "propertyId",
+            "sdk",
+            "template",
+            "context",
+            "assetRights",
+            "validationProfile",
+            "hostPolicy",
+            "acceptance",
+        )
+    }
+    starter.update(m["filePolicy"], source=V["baseText"])
+    path = tmp_path / "starter.json"
+    path.write_bytes(canonical(starter))
+    monkeypatch.setenv("FORGE_STUDIO_STARTER", str(path))
+    monkeypatch.setenv("FORGE_FLAGS_JSON", '{"creator_studio":true}')
+    for key in ("SIGNING_KEY", "STORAGE_KEY"):
+        monkeypatch.setenv("FORGE_STUDIO_" + key, base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.setenv("FORGE_STUDIO_KEY_ID", "studio-test")
+    monkeypatch.setattr(
+        host, "call", lambda path, payload: proof(payload.get("operation", "context"))
+    )
+    owner = auth_headers()
+    other = auth_headers("1072", "second-account")
+    return owner, other
+
+
+def job(client, owner):
+    assert client.post(ROUTE + "/connect", headers=owner, json={"code": CODE}).status_code == 200
+    req = client.post(ROUTE + "/jobs", headers=owner, json={"brief": "Display a parcel greeting."})
+    assert req.status_code == 200
+    return ROUTE + "/jobs/" + req.json()["jobId"]
+
+
+def finalize_body(data):
+    return {
+        **V["finalize"],
+        "expectedDraftRevision": data["draftRevision"],
+        "expectedInventoryDigest": data["inventoryDigest"],
+        "jobId": data["job"]["jobId"],
+        "submissionId": data["job"]["currentSubmissionId"],
+        "manifestDigest": data["job"]["manifestDigest"],
+        "expectedBaseRevisionId": data["signedManifest"]["manifest"]["base"]["revisionId"],
+    }
+
+
+def test_vectors_exact_signature_and_bytes():
+    inv = inventory(
+        {k: v for k, v in (V["baseText"] | V["writes"]).items() if k not in V["tombstones"]}
+    )
+    assert inv == V["inventory"] and doc_hash(inv) == V["finalize"]["expectedInventoryDigest"]
+    key = Ed25519PublicKey.from_public_bytes(
+        base64.urlsafe_b64decode(V["publicKeyRawBase64url"] + "=")
+    )
+    for name in ("receipt", "manifest"):
+        envelope = V["signed" + name.capitalize()]
+        assert doc_hash(envelope[name]) == envelope[name + "Digest"]
+        key.verify(
+            base64.urlsafe_b64decode(envelope["signature"] + "=="), canonical(envelope[name])
+        )
+
+
+def test_owner_resumes_and_second_signed_in_member_is_denied(client, setup):
+    owner, other = setup
+    route = job(client, owner)
+    original = client.get(route, headers=owner).json()
+    # Database close/reopen stands in for a new API process serving the same private store.
+    reset_state_db()
+    assert client.get(route, headers=owner).json() == original
+    assert client.get(ROUTE + "/jobs", headers=owner).json()["jobIds"] == [original["job"]["jobId"]]
+    assert client.post(ROUTE + "/jobs", headers=owner, json={"brief": "Open again"}).json() == {
+        "jobId": original["job"]["jobId"]
+    }
+    update = {"path": "src/main.js", "text": "different", "expectedDigest": None}
+    for method, suffix, payload in [
+        ("GET", "", None),
+        ("PUT", "/file", update),
+        ("POST", "/finalize", finalize_body(original)),
+        ("POST", "/preview", None),
+    ]:
+        denied = client.request(method, route + suffix, json=payload, headers=other)
+        assert denied.status_code == 404 and denied.json() == {"error": "not_found"}
+    assert client.get(route).status_code == 401
+    assert client.post(ROUTE + "/connect", headers=other, json={"code": CODE}).status_code == 409
+    assert (
+        client.post(ROUTE + "/connect", headers=other, json={"code": "c" * 43}).status_code == 403
+    )
+    assert client.get(route, headers=owner).json() == original
+
+
+def test_exact_inventory_replay_and_revocation(client, setup, monkeypatch):
+    owner, _ = setup
+    route = job(client, owner)
+    data = client.get(route, headers=owner).json()
+    for path, text in {**V["writes"], **dict.fromkeys(V["tombstones"])}.items():
+        prior = next(f["digest"] for f in data["inventory"]["files"] if f["path"] == path)
+        body = {"path": path, "text": text, "expectedDigest": prior}
+        assert client.put(route + "/file", headers=owner, json=body).status_code == 200
+        assert client.put(route + "/file", headers=owner, json=body).status_code == 409
+    current = client.get(route, headers=owner).json()
+    assert current["inventory"] == V["inventory"]
+    body = finalize_body(current)
+    assert (
+        client.post(route + "/finalize", headers=owner, json=finalize_body(data)).status_code == 409
+    )
+    sealed = client.post(route + "/finalize", headers=owner, json=body).json()
+    sign_key = Ed25519PrivateKey.from_private_bytes(
+        base64.b64decode(os.environ["FORGE_STUDIO_SIGNING_KEY"])
+    )
+    sign_key.public_key().verify(
+        base64.urlsafe_b64decode(sealed["signature"] + "=="), canonical(sealed["receipt"])
+    )
+    assert sealed["receipt"]["totalBytes"] == 60
+    for key in (body["idempotencyKey"], "fresh-key"):
+        assert (
+            client.post(
+                route + "/finalize", headers=owner, json={**body, "idempotencyKey": key}
+            ).json()
+            == sealed
+        )
+    assert (
+        client.post(
+            route + "/finalize", headers=owner, json={**body, "expectedDraftRevision": 1}
+        ).json()["error"]
+        == "idempotency_conflict"
+    )
+    assert len(get_state_db().query_all("SELECT submission FROM studio_outbox")) == 1
+    encrypted = get_state_db().query_one("SELECT content FROM studio_jobs")["content"]
+    assert b"export const" not in encrypted and b"Display a parcel" not in encrypted
+    monkeypatch.setattr(host, "call", lambda p, b: proof(b["operation"], ownerEpoch="next-epoch"))
+    assert client.get(route, headers=owner).status_code == 403
+    assert client.post(route + "/finalize", headers=owner, json=body).status_code == 403
+
+
+def test_failed_authority_never_discloses_source(client, setup, monkeypatch):
+    owner, _ = setup
+    route = job(client, owner)
+
+    def unavailable(*args):
+        raise fail(503, "integration_unavailable")
+
+    monkeypatch.setattr(host, "call", unavailable)
+    reply = client.get(route, headers=owner)
+    assert reply.status_code == 503 and "source" not in reply.json()
+    monkeypatch.setenv("FORGE_FLAGS_JSON", '{"creator_studio":false}')
+    assert client.get(route, headers=owner).status_code == 404
+
+
+def test_untrusted_worker_cannot_publish_a_preview(client, setup, monkeypatch):
+    owner, _ = setup
+    route = job(client, owner)
+    body = finalize_body(client.get(route, headers=owner).json())
+    client.post(route + "/finalize", headers=owner, json=body).raise_for_status()
+    monkeypatch.setenv("FORGE_VALIDATOR_ORIGIN", "https://validator.example")
+    monkeypatch.setattr(host, "post_json", lambda *args: {"result": {"status": "passed"}})
+    validator.tick()
+    data = client.get(route, headers=owner).json()
+    assert data["job"]["state"] == "validation_unavailable"
+    assert "validation" not in data
+    assert client.post(route + "/preview", headers=owner).status_code == 409
+    assert get_state_db().query_one("SELECT complete FROM studio_outbox")["complete"] == 0
+
+
+def test_file_retry_and_revision_after_rejection(client, setup):
+    from forge_api.services import studio
+
+    owner, _ = setup
+    route = job(client, owner)
+    current = client.get(route, headers=owner).json()
+    edit = {
+        "path": "src/extra.css",
+        "text": ".label {}",
+        "expectedDigest": None,
+        "idempotencyKey": "write-1",
+    }
+    write = client.put(route + "/file", headers=owner, json=edit).json()
+    assert client.put(route + "/file", headers=owner, json=edit).json() == write
+    assert client.put(route + "/file", headers=owner, json={**edit, "text": ""}).status_code == 409
+    current = client.get(route, headers=owner).json()
+    body = finalize_body(current)
+    sealed = client.post(route + "/finalize", headers=owner, json=body).json()
+    db = get_state_db()
+    saved = studio.load(db, body["jobId"])
+    saved["job"]["state"] = "validation_rejected"
+    saved["validation"] = {
+        "status": "rejected",
+        "diagnostics": [{"message": "Remove the extra file."}],
+    }
+    saved["validationEnvelope"] = {"fixture": True}
+    studio.save(db, saved)
+    parent = {"parentSubmissionId": body["submissionId"]}
+    child = client.post(route + "/revise", headers=owner, json=parent).json()
+    assert child["submissionId"] != body["submissionId"]
+    assert client.post(route + "/revise", headers=owner, json=parent).json() == child
+    assert client.post(route + "/finalize", headers=owner, json=body).json() == sealed
+    current = client.get(route, headers=owner).json()
+    fixed = {**finalize_body(current), "idempotencyKey": "try-again"}
+    next_receipt = client.post(route + "/finalize", headers=owner, json=fixed).json()
+    assert next_receipt["receipt"]["parentSubmissionId"] == body["submissionId"]
+    assert next_receipt["receipt"]["receiptId"] != sealed["receipt"]["receiptId"]
+
+
+def test_preview_binding_and_expiry(monkeypatch):
+    from forge_api.services.errors import ApiError
+
+    host_origin = "https://parcel.example"
+    monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", host_origin)
+    binding = proof("preview")
+    data = {
+        "job": {"jobId": "job", "currentSubmissionId": "submission"},
+        "validation": {"artifactDigest": "digest"},
+        "validationEnvelope": {},
+    }
+    answer = {
+        **binding,
+        "state": "playable",
+        "jobId": "job",
+        "submissionId": "submission",
+        "artifactDigest": "digest",
+        "previewUrl": host_origin + "/?forgePreview=10000000-0000-4000-8000-000000000001",
+    }
+    monkeypatch.setattr(host, "call", lambda *args: answer)
+    assert host.preview(binding, data) == answer["previewUrl"]
+    for change in (
+        {"propertyRef": "other"},
+        {"artifactDigest": "other"},
+        {"previewUrl": "https://elsewhere.example/"},
+        {"expiresAt": "2020-01-01T00:00:00Z"},
+    ):
+        monkeypatch.setattr(host, "call", lambda *args, patch=change: {**answer, **patch})
+        with pytest.raises(ApiError) as failure:
+            host.preview(binding, data)
+        assert failure.value.status_code == 503
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"expiresAt": "2020-01-01T00:00:00Z"},
+        {"version": 2},
+        {"relationship": "visitor"},
+        {"subjectRef": ""},
+        {"observedAt": "?"},
+    ],
+)
+def test_malformed_or_expired_authority_fails_closed(patch):
+    from forge_api.services.errors import ApiError
+
+    with pytest.raises(ApiError) as failure:
+        host.decision(proof(**patch), "context")
+    assert failure.value.status_code == 503

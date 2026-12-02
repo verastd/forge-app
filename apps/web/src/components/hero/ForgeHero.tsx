@@ -19,8 +19,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 
-import { createForgeHero } from './forgeHero';
-import type { ForgeHero as Engine } from './forgeHero';
+import { createForgeHero } from './heroEngine';
+import type { ForgeHero as Engine } from './heroEngine';
 
 type HeroState = 'loading' | 'ready' | 'unsupported';
 

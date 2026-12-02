@@ -1,0 +1,146 @@
+"""Authenticated server-to-server calls to the Meadowbrook parcel host."""
+
+import os
+import re
+import time
+from datetime import datetime
+from urllib.parse import urlsplit
+
+import httpx
+
+from forge_api.services.studio_contract import Doc, fail
+
+LOT = "7247028"
+
+
+def origin(name: str) -> str:
+    value = os.environ.get(name, "").rstrip("/")
+    parts = urlsplit(value)
+    if (
+        not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+        or parts.path
+        or (
+            parts.scheme != "https"
+            and not (parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"})
+        )
+    ):
+        raise fail(503, "integration_unavailable")
+    return value
+
+
+def post_json(url: str, key_env: str, body: Doc) -> Doc:
+    key = os.environ.get(key_env, "")
+    if len(key) < 32:
+        raise fail(503, "integration_unavailable")
+    try:
+        response = httpx.post(
+            url,
+            json=body,
+            headers={"Authorization": "Bearer " + key},
+            follow_redirects=False,
+            timeout=12,
+            trust_env=False,
+        )
+        if response.status_code in {403, 410}:
+            raise fail(403, "authority_denied")
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError
+        return data
+    except (ValueError, httpx.HTTPError) as exc:
+        raise fail(503, "integration_unavailable") from exc
+
+
+def call(path: str, body: Doc) -> Doc:
+    return post_json(origin("FORGE_STUDIO_HOST_ORIGIN") + path, "FORGE_STUDIO_HOST_TOKEN", body)
+
+
+def parse_time(value: object) -> float:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError
+    return datetime.fromisoformat(value).timestamp()
+
+
+def decision(data: Doc, operation: str, expected: Doc | None = None) -> float:
+    if data.get("decision") == "deny":
+        raise fail(403, "entitlement_revoked")
+    try:
+        now = time.time()
+        until = parse_time(data["expiresAt"])
+        observed = parse_time(data["observedAt"])
+        if (
+            data["version"] != 1
+            or data["decision"] != "allow"
+            or data["relationship"] != "owner"
+            or data["operation"] != operation
+            or not now < until <= observed + 300
+            or not now - 300 <= observed <= now + 5
+        ):
+            raise ValueError
+        for field in ("ownerEpoch", "propertyRef", "subjectRef", "evidenceRef"):
+            value = data[field]
+            if not isinstance(value, str) or not 0 < len(value) <= 128:
+                raise ValueError
+        if expected and any(
+            data[key] != expected[key] for key in ("ownerEpoch", "propertyRef", "subjectRef")
+        ):
+            raise fail(403, "entitlement_revoked")
+        return until
+    except (ValueError, KeyError, TypeError) as exc:
+        raise fail(503, "entitlement_unavailable") from exc
+
+
+def redeem(code: str) -> Doc:
+    data = call("/api/forge/studio/redeem", {"code": code})
+    if data.get("blklot") != LOT:
+        raise fail(403, "property_outside_pilot")
+    decision(data, "context")
+    return data
+
+
+def recheck(binding: Doc, operation: str) -> float:
+    data = call(
+        "/api/forge/studio/recheck",
+        {
+            "subjectRef": binding["subjectRef"],
+            "propertyRef": binding["propertyRef"],
+            "expectedEpoch": binding["ownerEpoch"],
+            "operation": operation,
+        },
+    )
+    return decision(data, operation, binding)
+
+
+def preview(binding: Doc, data: Doc) -> str:
+    job = data["job"]
+    artifact = data["validation"]["artifactDigest"]
+    expected = {
+        "propertyRef": binding["propertyRef"],
+        "ownerEpoch": binding["ownerEpoch"],
+        "subjectRef": binding["subjectRef"],
+        "jobId": job["jobId"],
+        "submissionId": job["currentSubmissionId"],
+        "artifactDigest": artifact,
+    }
+    answer = call(
+        "/api/forge/studio/preview", {**expected, "validation": data["validationEnvelope"]}
+    )
+    if answer.get("state") != "playable" or any(answer.get(k) != v for k, v in expected.items()):
+        raise fail(503, "preview_unavailable")
+    url = answer.get("previewUrl")
+    base = origin("FORGE_STUDIO_HOST_ORIGIN")
+    if not isinstance(url, str) or not re.fullmatch(
+        re.escape(base) + r"/\?forgePreview=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", url
+    ):
+        raise fail(503, "preview_unavailable")
+    try:
+        if parse_time(answer.get("expiresAt")) <= time.time():
+            raise ValueError
+    except ValueError as exc:
+        raise fail(503, "preview_unavailable") from exc
+    return url
