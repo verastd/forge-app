@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from forge_api.services import mcp_server
+from forge_api.services import creator_mcp, mcp_server
 from forge_api.services import oauth as oauth_service
 from forge_api.services.mcp_types import ToolContext
 from forge_api.services.oauth import BodyTooLarge, Clock, ConnectorConfig, InvalidToken
@@ -79,7 +79,7 @@ async def mcp_post(
     except (ValueError, RecursionError):
         return _rpc_error(400, "Parse error", code=mcp_server.PARSE_ERROR)
     session = mcp_server.Session(
-        registry=registry,
+        registry=creator_mcp.scoped_registry(grant.scopes, registry),
         context=ToolContext(identity=grant.identity, db=db),
         # One budget per grant (one connected agent): a refreshed token shares it.
         allow=lambda: limiter.allow(grant.grant_id, clock()),
@@ -98,9 +98,11 @@ def mcp_not_allowed() -> Response:
 
 def _unauthorized(config: ConnectorConfig, *, token_sent: bool) -> Response:
     """401 with the challenge MCP clients start OAuth from (RFC 9728 §5.1, RFC 6750 §3)."""
-    challenge = (
-        f'Bearer resource_metadata="{config.resource_metadata_url}", scope="{oauth_service.SCOPE}"'
-    )
+    challenge = f'Bearer resource_metadata="{config.resource_metadata_url}"'
+    # A challenge's scope means permissions required for the request. When either
+    # grant is valid, let the client discover the alternatives in resource metadata.
+    if oauth_service.supported_scopes() == (oauth_service.SCOPE,):
+        challenge += f', scope="{oauth_service.SCOPE}"'
     if token_sent:
         challenge += ', error="invalid_token"'
         body = {

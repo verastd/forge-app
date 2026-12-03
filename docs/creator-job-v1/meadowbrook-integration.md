@@ -7,6 +7,12 @@ The Studio UI is `/studio`. Its same-origin BFF and private API use `/bff/studio
 The sealed worker delivery contains exactly `signedManifest`, `signedReceipt`, `inventory`, and `files`. The last maps canonical paths to standard padded Base64 of the exact UTF-8 bytes. The private job status shows a playable link only after a verified validation result and a matching, authorized Multyverz preview response.
 
 
+## Read a Studio brief through the connector
+
+With `creator_studio` and the existing connector enabled, the OAuth server advertises `forge.creator.read`. A GitHub-signed-in Studio owner can grant that scope to a compatible MCP client. Register a new client with `scope=forge.creator.read`, then explicitly request the same scope on the PKCE authorization request. Registration without a scope retains the contributor-only client ceiling. The consent screen lists the private job and brief permissions. Previously registered task-only clients need a new registration for creator access. An authorization request without a scope requests only `forge.tasks`.
+
+After consent, use `creator_list_jobs` to choose the job, then `creator_get_job_manifest` to read its signed brief and requirements. Each call checks the signed-in member's property link, owner epoch and current Multyverz authority. Task and creator permissions can be requested together. Each distinct scope set appears as a separate revocable grant in Connected Agents. Disabling the Studio flag stops access and refresh for grants that include creator access.
+
 ## Staging configuration
 
 The Studio flag is `creator_studio` in `FORGE_FLAGS_JSON` on both Web and API. It defaults off. The Next.js deployment needs the staging Forge sign-in configuration, the same assertion secret as its API, its own public origin, and the exact Multyverz origin in `FORGE_STUDIO_HOST_ORIGIN`. Configure `FORGE_API_URL` for the isolated persistent API.

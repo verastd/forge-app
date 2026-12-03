@@ -14,6 +14,16 @@ from forge_api.services import studio_validation as validator
 from forge_api.services.state import get_state_db, reset_state_db
 from forge_api.services.studio_contract import canonical, doc_hash, fail, inventory
 
+from .oauth_helpers import (
+    approve,
+    authorize_params,
+    exchange,
+    new_pkce,
+    register,
+    rpc,
+    use_connector,
+)
+
 V = json.loads(
     (Path(__file__).resolve().parents[3] / "docs/creator-job-v1/vectors.json").read_text("utf8")
 )
@@ -411,3 +421,46 @@ def test_private_host_transport(monkeypatch):
         with pytest.raises(ApiError) as error:
             host.redeem(CODE)
         assert error.value.status_code == expected
+
+
+def test_connector_reads_only_current_owners_job_manifest(client, setup, monkeypatch):
+    owner, other = setup
+    use_connector(monkeypatch, creator_studio=True)
+    selected = job(client, owner)
+    job_id = selected.split("/")[-1]
+    registration = register(client, scope="forge.creator.read")
+
+    def token(headers):
+        key = new_pkce()
+        params = authorize_params(registration, key, scope="forge.creator.read")
+        code = approve(client, params, headers)
+        return exchange(client, registration, code, key).json()["access_token"]
+
+    def call(access, name, args=None):
+        return rpc(client, access, "tools/call", {"name": name, "arguments": args or {}}).json()[
+            "result"
+        ]
+
+    own_token = token(owner)
+    other_token = token(other)
+    assert call(own_token, "creator_list_jobs")["structuredContent"]["jobIds"] == [job_id]
+    args = {"jobId": job_id}
+    manifest = call(own_token, "creator_get_job_manifest", args)
+    assert manifest["isError"] is False
+    assert (
+        manifest["structuredContent"]
+        == client.get(selected, headers=owner).json()["signedManifest"]
+    )
+    for case in (
+        call(other_token, "creator_get_job_manifest", args),
+        call(other_token, "creator_list_jobs"),
+        call(own_token, "creator_get_job_manifest", {"jobId": "invalid"}),
+    ):
+        assert case["isError"] is True and "structuredContent" not in case
+
+    def revoked(*args):
+        raise fail(403, "entitlement_revoked")
+
+    monkeypatch.setattr(host, "call", revoked)
+    assert call(own_token, "creator_get_job_manifest", args)["isError"] is True
+    assert call(own_token, "creator_list_jobs")["isError"] is True

@@ -106,6 +106,9 @@ HOSTED_CLIENT_ORIGINS: Final = frozenset(
 )
 
 SCOPE: Final = "forge.tasks"
+CREATOR_READ: Final = "forge.creator.read"
+CREATOR_CLIENT_VERSION: Final = "fc2"
+CREATOR_ACCESS_PREFIX: Final = "forge_cr_at_"
 RESOURCE_PATH: Final = "/mcp"
 RESOURCE_NAME: Final = "FORGE"
 
@@ -358,12 +361,24 @@ def _warn_once(message: str) -> None:
 # --- metadata --------------------------------------------------------------------------
 
 
+def supported_scopes() -> tuple[str, ...]:
+    return (SCOPE, CREATOR_READ) if flags_service.is_enabled("creator_studio") else (SCOPE,)
+
+
+def scope_words(value: str) -> frozenset[str]:
+    return frozenset(value.split(" "))
+
+
+def canonical_scope(scopes: frozenset[str]) -> str:
+    return " ".join(scope for scope in (SCOPE, CREATOR_READ) if scope in scopes)
+
+
 def protected_resource_metadata(config: ConnectorConfig) -> dict[str, Any]:
     """RFC 9728, served at both well-known paths."""
     return {
         "resource": config.resource,
         "authorization_servers": [config.issuer],
-        "scopes_supported": [SCOPE],
+        "scopes_supported": list(supported_scopes()),
         "bearer_methods_supported": ["header"],
         "resource_name": RESOURCE_NAME,
     }
@@ -386,7 +401,7 @@ def authorization_server_metadata(config: ConnectorConfig) -> dict[str, Any]:
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
         "revocation_endpoint_auth_methods_supported": list(AUTH_METHODS),
-        "scopes_supported": [SCOPE],
+        "scopes_supported": list(supported_scopes()),
         "service_documentation": f"{origin}/connect",
         "authorization_response_iss_parameter_supported": True,
     }
@@ -633,6 +648,7 @@ class Client:
     redirect_uris: tuple[str, ...]
     auth_method: str
     issued_at: int
+    scopes: tuple[str, ...] = (SCOPE,)
 
     @property
     def key(self) -> str:
@@ -651,19 +667,25 @@ def issue_client_id(
     redirect_uris: Sequence[str],
     auth_method: str,
     issued_at: int,
+    scopes: tuple[str, ...] = (SCOPE,),
 ) -> str:
     """A new signed client_id. The random nonce makes every registration distinct, so a
     confidential client's derived secret can't be obtained by registering the same
     metadata again."""
-    payload = {
+    payload: dict[str, Any] = {
         "a": auth_method,
         "n": name,
         "r": list(redirect_uris),
         "t": issued_at,
         "x": _b64(secrets.token_bytes(9)),
     }
+    version = CLIENT_ID_VERSION
+    if CREATOR_READ in scopes:
+        # Task-only deployments must reject creator-capable codes and refresh tokens.
+        version = CREATOR_CLIENT_VERSION
+        payload["s"] = list(scopes)
     body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("ascii"))
-    signing_input = f"{CLIENT_ID_VERSION}.{body}"
+    signing_input = f"{version}.{body}"
     return f"{signing_input}.{_b64(_mac(config, b'client-id', signing_input))}"
 
 
@@ -673,7 +695,7 @@ def parse_client_id(config: ConnectorConfig, client_id: str) -> Client | None:
     if not 0 < len(client_id) <= MAX_CLIENT_ID_LENGTH:
         return None
     parts = client_id.split(".")
-    if len(parts) != 3 or parts[0] != CLIENT_ID_VERSION:
+    if len(parts) != 3 or parts[0] not in (CLIENT_ID_VERSION, CREATOR_CLIENT_VERSION):
         return None
     version, body, signature = parts
     given = _unb64(signature)
@@ -702,7 +724,14 @@ def parse_client_id(config: ConnectorConfig, client_id: str) -> Client | None:
         and all(isinstance(uri, str) for uri in uris)
     ):
         return None
+    scopes: tuple[str, ...] = (SCOPE,)
+    if version == CREATOR_CLIENT_VERSION:
+        granted = payload.get("s")
+        if not isinstance(granted, list) or granted not in ([CREATOR_READ], [SCOPE, CREATOR_READ]):
+            return None
+        scopes = tuple(granted)
     return Client(
+        scopes=scopes,
         client_id=client_id,
         name=name,
         redirect_uris=tuple(uris),
@@ -775,8 +804,29 @@ def register_client(config: ConnectorConfig, body: bytes, *, now: int) -> dict[s
     if raw_name is not None and not isinstance(raw_name, str):
         raise _metadata_error("client_name must be a string.")
     name = DEFAULT_CLIENT_NAME if raw_name is None else sanitize_client_name(raw_name)
+    requested = metadata.get("scope")
+    available = supported_scopes()
+    scopes: tuple[str, ...]
+    if requested is None:
+        # An existing client re-registering without new scopes retains its task ceiling.
+        scopes = (SCOPE,)
+    elif not isinstance(requested, str):
+        raise _metadata_error("scope must be a space-separated string.")
+    elif CREATOR_READ in scope_words(requested):
+        words = scope_words(requested)
+        if not words.issubset(available):
+            raise _metadata_error("A requested creator scope is unavailable.")
+        scopes = tuple(scope for scope in available if scope in words)
+    else:
+        # Older contributor clients register OIDC metadata; retain their task ceiling.
+        scopes = (SCOPE,)
     client_id = issue_client_id(
-        config, name=name, redirect_uris=redirect_uris, auth_method=auth_method, issued_at=now
+        config,
+        name=name,
+        redirect_uris=redirect_uris,
+        auth_method=auth_method,
+        issued_at=now,
+        scopes=scopes,
     )
     information: dict[str, Any] = {
         "client_id": client_id,
@@ -786,7 +836,7 @@ def register_client(config: ConnectorConfig, body: bytes, *, now: int) -> dict[s
         "grant_types": list(GRANT_TYPES),
         "response_types": ["code"],
         "token_endpoint_auth_method": auth_method,
-        "scope": SCOPE,
+        "scope": " ".join(scopes),
     }
     if auth_method != "none":
         information["client_secret"] = client_secret(config, client_id)
@@ -836,6 +886,7 @@ class AuthorizationRequest:
     code_challenge: str
     resource: str
     state: str | None
+    scope: str
 
 
 def check_authorization(config: ConnectorConfig, params: AuthorizeParams) -> AuthorizeCheck:
@@ -845,7 +896,7 @@ def check_authorization(config: ConnectorConfig, params: AuthorizeParams) -> Aut
     return AuthorizeCheck(
         clientName=request.client.name,
         redirectHost=redirect_host(request.redirect_uri),
-        scopes=[SCOPE],
+        scopes=request.scope.split(),
     )
 
 
@@ -872,7 +923,7 @@ def approve_authorization(
             identity.sub,
             identity.login,
             request.resource,
-            SCOPE,
+            request.scope,
             now,
             now + CODE_TTL,
         ),
@@ -932,7 +983,14 @@ def validate_authorization(
     )
     if resource is None:
         raise fail("invalid_target", f"resource must be {config.resource}.")
-    return AuthorizationRequest(client, redirect_uri, params.codeChallenge, resource, state)
+    words = scope_words(SCOPE if params.scope is None else params.scope)
+    if not words.issubset(client.scopes) or not words.issubset(supported_scopes()):
+        raise fail(
+            "invalid_scope", "Connect with a registered client and an available FORGE scope."
+        )
+    return AuthorizationRequest(
+        client, redirect_uri, params.codeChallenge, resource, state, canonical_scope(words)
+    )
 
 
 def _client_and_redirect(config: ConnectorConfig, params: AuthorizeParams) -> tuple[Client, str]:
@@ -1093,12 +1151,13 @@ def _redeem_code(
             db.execute(
                 "UPDATE oauth_codes SET used_at = ? WHERE code_hash = ?", (now, row["code_hash"])
             )
+            _check_granted_scope(str(row["scope"]), params)
             grant_id = _grant_for(db, client, row, now)
             db.execute(
                 "UPDATE oauth_codes SET grant_id = ? WHERE code_hash = ?",
                 (grant_id, row["code_hash"]),
             )
-            tokens = _issue_tokens(db, grant_id, str(row["resource"]), now)
+            tokens = _issue_tokens(db, grant_id, str(row["resource"]), str(row["scope"]), now)
     if replayed is not None:
         logger.warning("an authorization code was presented twice; revoked grant %r", replayed)
         raise _invalid_grant("The authorization code was already used.")
@@ -1123,7 +1182,8 @@ def _refresh(
         row = (
             db.query_one(
                 "SELECT t.token_hash, t.grant_id, t.resource, t.expires_at, t.used_at, "
-                "t.grace_used_at, t.revoked_at, g.client_key, g.revoked_at AS grant_revoked_at "
+                "t.grace_used_at, t.revoked_at, g.client_key, g.scope, "
+                "g.revoked_at AS grant_revoked_at "
                 "FROM oauth_tokens AS t JOIN oauth_grants AS g ON g.id = t.grant_id "
                 "WHERE t.token_hash = ? AND t.kind = 'refresh'",
                 (_sha256(presented),),
@@ -1156,6 +1216,7 @@ def _refresh(
                 # Tokens for the old address would only be refused by /mcp: make the client
                 # reconnect instead of refreshing in a loop.
                 raise _invalid_grant("The connection was made for another FORGE address.")
+            _check_granted_scope(str(row["scope"]), params)
             if retry:
                 # Its one retry: presented again, it revokes the grant. `used_at` stays, so
                 # the window runs from the rotation, not from the retry.
@@ -1172,7 +1233,9 @@ def _refresh(
             db.execute(
                 "UPDATE oauth_grants SET last_used_at = ? WHERE id = ?", (now, row["grant_id"])
             )
-            tokens = _issue_tokens(db, str(row["grant_id"]), str(row["resource"]), now)
+            tokens = _issue_tokens(
+                db, str(row["grant_id"]), str(row["resource"]), str(row["scope"]), now
+            )
     if replayed is not None:
         logger.warning("a rotated refresh token was presented again; revoked grant %r", replayed)
         raise _invalid_grant("The refresh token was already used. Connect the app again.")
@@ -1190,8 +1253,8 @@ def _grant_for(db: StateDB, client: Client, code: Mapping[str, Any], now: int) -
     """The person's live grant for this client, or a new one."""
     row = db.query_one(
         "SELECT id FROM oauth_grants WHERE sub = ? AND client_key = ? AND revoked_at IS NULL "
-        "AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
-        (code["sub"], client.key, now),
+        "AND scope = ? AND resource = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+        (code["sub"], client.key, code["scope"], code["resource"], now),
     )
     if row is not None:
         db.execute("UPDATE oauth_grants SET login = ? WHERE id = ?", (code["login"], row["id"]))
@@ -1216,8 +1279,21 @@ def _grant_for(db: StateDB, client: Client, code: Mapping[str, Any], now: int) -
     return grant_id
 
 
-def _issue_tokens(db: StateDB, grant_id: str, resource: str, now: int) -> dict[str, Any]:
-    access = ACCESS_TOKEN_PREFIX + secrets.token_urlsafe(32)
+def _check_granted_scope(stored: str, params: Mapping[str, Sequence[str]]) -> None:
+    granted = scope_words(stored)
+    requested = _param(params, "scope")
+    if not granted.issubset(supported_scopes()) or (
+        requested is not None and scope_words(requested) != granted
+    ):
+        raise OAuthError("invalid_scope", "A change in permissions requires new consent.")
+
+
+def _issue_tokens(
+    db: StateDB, grant_id: str, resource: str, scope: str, now: int
+) -> dict[str, Any]:
+    # A rolled-back task-only server must never accept a creator bearer as a task bearer.
+    prefix = CREATOR_ACCESS_PREFIX if CREATOR_READ in scope_words(scope) else ACCESS_TOKEN_PREFIX
+    access = prefix + secrets.token_urlsafe(32)
     refresh = REFRESH_TOKEN_PREFIX + secrets.token_urlsafe(32)
     for value, kind, ttl in ((access, "access", ACCESS_TTL), (refresh, "refresh", REFRESH_TTL)):
         db.execute(
@@ -1242,7 +1318,7 @@ def _issue_tokens(db: StateDB, grant_id: str, resource: str, now: int) -> dict[s
         "token_type": "Bearer",
         "expires_in": ACCESS_TTL,
         "refresh_token": refresh,
-        "scope": SCOPE,
+        "scope": scope,
     }
 
 
@@ -1340,6 +1416,7 @@ class AccessGrant:
 
     identity: Identity
     grant_id: str
+    scopes: frozenset[str]
 
 
 def verify_access_token(
@@ -1349,12 +1426,14 @@ def verify_access_token(
     InvalidToken for anything else: unknown, expired, revoked (alone or with its grant),
     or issued for another resource (RFC 8707: a token is good only where it was meant to
     be used)."""
-    if not token.startswith(ACCESS_TOKEN_PREFIX) or not _TOKEN_SHAPE.fullmatch(token):
+    if not token.startswith(
+        (ACCESS_TOKEN_PREFIX, CREATOR_ACCESS_PREFIX)
+    ) or not _TOKEN_SHAPE.fullmatch(token):
         raise InvalidToken("not a FORGE access token")
     moment = int(time.time()) if now is None else now
     row = db.query_one(
         "SELECT t.expires_at, t.revoked_at, t.resource, g.id AS grant_id, g.sub, g.login, "
-        "g.revoked_at AS grant_revoked_at, g.last_used_at "
+        "g.revoked_at AS grant_revoked_at, g.last_used_at, g.scope "
         "FROM oauth_tokens AS t JOIN oauth_grants AS g ON g.id = t.grant_id "
         "WHERE t.token_hash = ? AND t.kind = 'access'",
         (_sha256(token),),
@@ -1367,13 +1446,18 @@ def verify_access_token(
         raise InvalidToken("expired access token")
     if row["resource"] != resource:
         raise InvalidToken("access token issued for another resource")
+    scopes = scope_words(str(row["scope"]))
+    if not scopes.issubset(supported_scopes()) or (
+        token.startswith(CREATOR_ACCESS_PREFIX) != (CREATOR_READ in scopes)
+    ):
+        raise InvalidToken("grant scope is unavailable")
     last_used = row["last_used_at"]
     if last_used is None or moment - last_used >= LAST_USED_RESOLUTION:
         db.execute(
             "UPDATE oauth_grants SET last_used_at = ? WHERE id = ?", (moment, row["grant_id"])
         )
     identity = Identity(sub=str(row["sub"]), login=str(row["login"]))
-    return AccessGrant(identity=identity, grant_id=str(row["grant_id"]))
+    return AccessGrant(identity=identity, grant_id=str(row["grant_id"]), scopes=scopes)
 
 
 # --- connected agents ------------------------------------------------------------------
@@ -1382,7 +1466,7 @@ def verify_access_token(
 def list_grants(db: StateDB, sub: str, *, now: int) -> ConnectedAgentList:
     """The person's live grants, newest first."""
     rows = db.query_all(
-        "SELECT id, client_name, redirect_host, created_at, last_used_at FROM oauth_grants "
+        "SELECT id, client_name, redirect_host, created_at, last_used_at, scope FROM oauth_grants "
         "WHERE sub = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id",
         (sub, now),
     )
@@ -1391,6 +1475,7 @@ def list_grants(db: StateDB, sub: str, *, now: int) -> ConnectedAgentList:
             ConnectedAgent(
                 id=str(row["id"]),
                 clientName=str(row["client_name"]),
+                scopes=str(row["scope"]).split(),
                 redirectHost=str(row["redirect_host"]),
                 connectedAt=_iso(int(row["created_at"])),
                 lastUsedAt=None if row["last_used_at"] is None else _iso(int(row["last_used_at"])),
