@@ -75,6 +75,19 @@ def _query(call: Callable[[], dict[str, Any]]) -> ToolOutput:
 
 
 def _jobs(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
+    if job_id := ctx.job_id:
+        return _query(
+            lambda: studio.change(
+                ctx.db,
+                ctx.identity.member_id,
+                job_id,
+                "context",
+                lambda data: {
+                    "propertyName": "84 Meadowbrook Dr",
+                    "jobIds": [data["job"]["jobId"]],
+                },
+            )
+        )
     return _query(lambda: studio.overview(ctx.db, ctx.identity.member_id))
 
 
@@ -132,6 +145,10 @@ class JobLocator(Wire):
     jobId: Ref
 
 
+class StatusLocator(JobLocator):
+    submissionId: Ref | None = None
+
+
 class ResumeCorrection(JobLocator):
     rejectedSubmissionId: Ref
 
@@ -175,6 +192,8 @@ class SignedReceipt(Wire):
 
 class SubmissionStatus(DraftState):
     state: str
+    current: bool
+    statusUrl: str | None = None
     files: list[SourceEntry]
     signedReceipt: SignedReceipt | None = None
     validation: dict[str, Any] | None = None
@@ -194,18 +213,29 @@ class FileChange(Wire):
 
 
 def _status(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-    return _query(
-        lambda: studio.submission_status(
-            ctx.db, ctx.identity.member_id, JobLocator.model_validate(args).jobId
+    def run() -> dict[str, Any]:
+        request = StatusLocator.model_validate(args)
+        status = studio.submission_status(
+            ctx.db, ctx.identity.member_id, request.jobId, request.submissionId
         )
-    )
+        if ctx.studio_origin:
+            status["statusUrl"] = (
+                f"{ctx.studio_origin}/studio/receipts/{request.jobId}/{status['submissionId']}"
+            )
+        return status
+
+    return _query(run)
 
 
 def _correct(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     def run() -> dict[str, Any]:
         request = ResumeCorrection.model_validate(args)
         return studio.revise(
-            ctx.db, ctx.identity.member_id, request.jobId, request.rejectedSubmissionId
+            ctx.db,
+            ctx.identity.member_id,
+            request.jobId,
+            request.rejectedSubmissionId,
+            correction_only=True,
         )
 
     return _query(run)
@@ -267,6 +297,7 @@ _SUBMIT_INSTRUCTIONS = (
     "Use a fresh request key "
     "for each intended change, and repeat the exact request/key after a lost response. "
     "Get current status before creator_finalize_submission. A sealed receipt queues validation. "
+    "Read status for that submissionId again and return its private Studio statusUrl to the owner. "
     "Only the property owner can approve placement through the host."
 )
 SUBMISSION_TOOLS = (
@@ -274,7 +305,7 @@ SUBMISSION_TOOLS = (
         "creator_get_submission_status",
         "Get my Studio submission status",
         "Get current revision, file names and digests, signed receipt and validation status.",
-        JobLocator.model_json_schema(),
+        StatusLocator.model_json_schema(),
         SubmissionStatus.model_json_schema(),
         _READ_HINTS,
         _status,

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openOwnerHandoff } from './owner-handoff';
+import { CreatorSetup } from './CreatorSetup';
 import { ParcelRelease } from './ParcelRelease';
 import { request, StudioError } from './request';
 import { handoffRecovery } from '../../lib/studio-errors';
@@ -46,7 +47,7 @@ const states: Record<string, string> = {
   preview_requested: 'Validation passed',
 };
 
-export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: boolean; parcelUrl: string | null }) {
+export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connectorOrigin?: string | null; login: string; handoff: boolean; parcelUrl: string | null }) {
   const [connect, setConnect] = useState(handoff);
   const [parcel, setParcel] = useState<Parcel | null>(null);
   const [item, setItem] = useState<Status | null>(null);
@@ -133,6 +134,8 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
         <button disabled={busy || !brief.trim()}>Create private project</button></form> : null}
     {item && <section><h2>{item.signedManifest.manifest.brief}</h2>
       <p role="status">{states[item.job.state] ?? item.job.state}</p>
+      {connectorOrigin && <CreatorSetup key={item.job.currentSubmissionId} origin={connectorOrigin} job={item.job.jobId}
+        submission={item.job.currentSubmissionId} login={login} draft={item.job.state === 'drafting' || item.job.state === 'validation_rejected'} />}
       {item.job.state === 'drafting' && <>
         <label htmlFor="file">Project file</label><select id="file" value={path} disabled={busy || dirty} onChange={e => {
           setPath(e.target.value); setText(item.source[e.target.value] ?? '');

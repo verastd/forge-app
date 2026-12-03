@@ -63,3 +63,12 @@ Open the existing project in Studio and choose **Try this greeting at 84 Meadowb
 **Create an update** starts a new editable submission from the current source. The live greeting stays available while the owner edits and previews the update. After a second build goes live, open the address, choose **Review previous greeting** and then **Restore previous greeting** to return visitors to the earlier build. The first release also offers removal when the address has no previous greeting.
 
 Studio reads the current submission's state through `GET /api/studio/jobs/{jobId}/release-state`. Its server uses the dedicated callback at `POST /api/forge/studio/release-state` and verifies the artifact, ownership period, job and submission in the reply. Only the signed-in property owner can approve, activate or restore a greeting through the owner host. The operator enables the release routes with `MVZ_FORGE_STAGING_RELEASES=1` on both isolated Multyverz deployments.
+
+
+### Native Claude access to a selected Studio job
+
+The owner opens a draft in Studio and chooses **Set up Claude for this draft**. Studio supplies a job-specific connector URL and a prompt containing the job and attempt IDs. The protected Studio consent screen names the signed-in account, property, job and effective permissions. A new grant applies to that job. The gateway sends only the configured creator routes to the private Studio API. The existing contributor endpoint continues serving its original grants.
+
+The job URL serves MCP discovery, PKCE registration, consent, refresh and revocation using Studio’s durable store. The gateway holds no creator signing key. Each Studio web consent assertion covers the exact operation and request body. Each tool checks the member’s current title and ownership period. The connector may start a correction of a rejected submission. Starting an update from a validated build is an owner action in Studio.
+
+After finalizing, request `creator_get_submission_status` for the same job and submission. Its `statusUrl` opens the authenticated receipt and diagnostics. Current validated attempts can open the private preview there. Archived attempts retain their receipts. The owner can disconnect an individual grant from the job’s Claude access panel.

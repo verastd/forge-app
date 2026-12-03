@@ -26,6 +26,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
+import { creatorJob } from '../../../lib/creator-connection';
 import { allowedActions, scopesDescribed } from '../../../lib/connector-permissions';
 import { getSession } from '../../../lib/session';
 import { checkAuthorization } from './consent-api';
@@ -112,6 +113,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
   const name = displayText(check.clientName, MAX_NAME_CHARS, 'An unnamed app');
   const host = displayText(check.redirectHost, MAX_HOST_CHARS, 'an unnamed address');
   const canReadStudio = check.scopes.includes('forge.creator.read');
+  const job = creatorJob(params.resource);
   const canSubmit = check.scopes.includes('forge.creator.submit');
 
   return (
@@ -133,6 +135,8 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           </p>
         </div>
 
+        {job && <section className="card stack"><h2>84 Meadowbrook Dr</h2>
+          <p>This connection is limited to Studio job <code>{job}</code>. Claude may retain shared files under your Claude account settings. You can disconnect this job in Studio.</p></section>}
         <section className="card stack" aria-labelledby="consent-can">
           <h2 className="section-title" id="consent-can">
             It will be able to
@@ -172,8 +176,8 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           </div>
           <p className="faint">
             Changed your mind later? You can disconnect it from{' '}
-            <Link href="/me" className={styles.link}>
-              your account
+            <Link href={job ? "/studio" : "/me"} className={styles.link}>
+              {job ? "this Studio job" : "your account"}
             </Link>
             .
           </p>
@@ -194,11 +198,11 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Se
   // The practice account is nobody on GitHub, so there is nobody to connect.
   if (session.demo) return <NoticePage kind="practice" />;
   // A Google member is nobody on GitHub either: the connector's tasks are GitHub work.
-  if (!isGitHubSession(session)) return <NoticePage kind="google" />;
+  if (!isGitHubSession(session) && !(mapped.ok && creatorJob(mapped.params.resource))) return <NoticePage kind="google" />;
 
   if (!mapped.ok) return <NoticePage kind={mapped.reason === 'empty' ? 'empty' : 'invalid'} />;
 
-  const outcome = await checkAuthorization(mapped.params);
+  const outcome = await checkAuthorization(mapped.params, session);
   switch (outcome.kind) {
     case 'consent':
       // Every permission submitted by the form must appear on this screen.
@@ -209,6 +213,8 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Se
       return <ReturnPage to={outcome.to} {...(outcome.description === undefined ? {} : { description: outcome.description })} />;
     case 'invalid':
       return <NoticePage kind="invalid" detail={outcome.description} />;
+    case 'owner':
+      return <NoticePage kind="owner" />;
     case 'off':
       return <NoticePage kind="off" />;
     case 'unavailable':

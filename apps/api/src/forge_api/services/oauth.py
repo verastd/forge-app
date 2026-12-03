@@ -269,17 +269,20 @@ class ConnectorConfig:
     #: FORGE_MCP_ALLOWED_ORIGINS (as `load_config` builds it).
     mcp_origins: frozenset[str] = frozenset()
 
+    job_id: str | None = None
+    consent_origin: str | None = None
+
     @property
     def issuer(self) -> str:
-        return self.origin
+        return f"{self.origin}/creator/{self.job_id}" if self.job_id else self.origin
 
     @property
     def resource(self) -> str:
-        return self.origin + RESOURCE_PATH
+        return self.issuer + RESOURCE_PATH
 
     @property
     def resource_metadata_url(self) -> str:
-        return f"{self.origin}/.well-known/oauth-protected-resource{RESOURCE_PATH}"
+        return f"{self.origin}/.well-known/oauth-protected-resource{urlsplit(self.resource).path}"
 
 
 #: A clock in epoch seconds. Routes take it from `get_clock`, which tests override.
@@ -379,12 +382,18 @@ def canonical_scope(scopes: frozenset[str]) -> str:
     return " ".join(scope for scope in (SCOPE, *CREATOR_SCOPES) if scope in scopes)
 
 
+def resource_scopes(config: ConnectorConfig) -> tuple[str, ...]:
+    if config.job_id:
+        return tuple(scope for scope in CREATOR_SCOPES if scope in supported_scopes())
+    return supported_scopes()
+
+
 def protected_resource_metadata(config: ConnectorConfig) -> dict[str, Any]:
     """RFC 9728, served at both well-known paths."""
     return {
         "resource": config.resource,
         "authorization_servers": [config.issuer],
-        "scopes_supported": list(supported_scopes()),
+        "scopes_supported": list(resource_scopes(config)),
         "bearer_methods_supported": ["header"],
         "resource_name": RESOURCE_NAME,
     }
@@ -394,10 +403,15 @@ def authorization_server_metadata(config: ConnectorConfig) -> dict[str, Any]:
     """RFC 8414. `authorization_response_iss_parameter_supported` (RFC 9207) tells Codex and
     Claude Code to expect `iss` on every authorization response, which FORGE always sends.
     No `client_id_metadata_document_supported`: clients fall back to registration."""
-    origin = config.origin
+    origin = config.issuer
+    authorize = (
+        f"{config.consent_origin}/studio/claude/{config.job_id}/authorize"
+        if config.job_id
+        else f"{origin}/oauth/authorize"
+    )
     return {
         "issuer": config.issuer,
-        "authorization_endpoint": f"{origin}/oauth/authorize",
+        "authorization_endpoint": authorize,
         "token_endpoint": f"{origin}/oauth/token",
         "registration_endpoint": f"{origin}/oauth/register",
         "revocation_endpoint": f"{origin}/oauth/revoke",
@@ -407,7 +421,7 @@ def authorization_server_metadata(config: ConnectorConfig) -> dict[str, Any]:
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
         "revocation_endpoint_auth_methods_supported": list(AUTH_METHODS),
-        "scopes_supported": list(supported_scopes()),
+        "scopes_supported": list(resource_scopes(config)),
         "service_documentation": f"{origin}/connect",
         "authorization_response_iss_parameter_supported": True,
     }
@@ -621,6 +635,8 @@ def _bracketed(host: str) -> str:
 def normalize_resource(config: ConnectorConfig, value: str) -> str | None:
     """`ORIGIN/mcp` for `ORIGIN/mcp`, `ORIGIN/mcp/` or `ORIGIN` (scheme and host in any
     case, default port optional); None for anything else."""
+    if config.job_id:
+        return config.resource if value == config.resource else None
     if "?" in value or "#" in value:
         return None
     try:
@@ -813,9 +829,19 @@ def register_client(config: ConnectorConfig, body: bytes, *, now: int) -> dict[s
         raise _metadata_error("client_name must be a string.")
     name = DEFAULT_CLIENT_NAME if raw_name is None else sanitize_client_name(raw_name)
     requested = metadata.get("scope")
-    available = supported_scopes()
+    available = resource_scopes(config)
     scopes: tuple[str, ...]
-    if requested is None:
+    if config.job_id:
+        if requested is not None and (
+            not isinstance(requested, str) or not scope_words(requested).issubset(available)
+        ):
+            raise _metadata_error("Only creator scopes are available on this job.")
+        scopes = (
+            available
+            if requested is None
+            else tuple(s for s in available if s in scope_words(requested))
+        )
+    elif requested is None:
         # An existing client re-registering without new scopes retains its task ceiling.
         scopes = (SCOPE,)
     elif not isinstance(requested, str):
@@ -991,8 +1017,9 @@ def validate_authorization(
     )
     if resource is None:
         raise fail("invalid_target", f"resource must be {config.resource}.")
-    words = scope_words(SCOPE if params.scope is None else params.scope)
-    if not words.issubset(client.scopes) or not words.issubset(supported_scopes()):
+    default_scope = " ".join(client.scopes) if config.job_id else SCOPE
+    words = scope_words(default_scope if params.scope is None else params.scope)
+    if not words.issubset(client.scopes) or not words.issubset(resource_scopes(config)):
         raise fail(
             "invalid_scope", "Connect with a registered client and an available FORGE scope."
         )
@@ -1475,12 +1502,15 @@ def verify_access_token(
 # --- connected agents ------------------------------------------------------------------
 
 
-def list_grants(db: StateDB, sub: str, *, now: int) -> ConnectedAgentList:
+def list_grants(
+    db: StateDB, sub: str, *, now: int, resource: str | None = None
+) -> ConnectedAgentList:
     """The person's live grants, newest first."""
     rows = db.query_all(
         "SELECT id, client_name, redirect_host, created_at, last_used_at, scope FROM oauth_grants "
-        "WHERE sub = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id",
-        (sub, now),
+        "WHERE sub = ? AND revoked_at IS NULL AND expires_at > ? AND (? IS NULL OR resource=?) "
+        "ORDER BY created_at DESC, id",
+        (sub, now, resource, resource),
     )
     return ConnectedAgentList(
         agents=[
@@ -1497,14 +1527,19 @@ def list_grants(db: StateDB, sub: str, *, now: int) -> ConnectedAgentList:
     )
 
 
-def revoke_user_grant(db: StateDB, sub: str, grant_id: str, *, now: int) -> ConnectedAgentList:
+def revoke_user_grant(
+    db: StateDB, sub: str, grant_id: str, *, now: int, resource: str | None = None
+) -> ConnectedAgentList:
     """Disconnect one of the person's agents (someone else's grant id changes nothing),
     then list what is left."""
     with db.transaction():
-        row = db.query_one("SELECT id FROM oauth_grants WHERE id = ? AND sub = ?", (grant_id, sub))
+        row = db.query_one(
+            "SELECT id FROM oauth_grants WHERE id = ? AND sub = ? AND (? IS NULL OR resource=?)",
+            (grant_id, sub, resource, resource),
+        )
         if row is not None:
             _revoke_grant(db, grant_id, now)
-    return list_grants(db, sub, now=now)
+    return list_grants(db, sub, now=now, resource=resource)
 
 
 def _revoke_grant(db: StateDB, grant_id: str, now: int) -> None:

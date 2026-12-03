@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from forge_api import creator_connector
 from forge_api.http_errors import install_error_handlers
 from forge_api.routers import studio
 from forge_api.services import studio_validation
@@ -30,3 +31,4 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
 install_error_handlers(app)
 app.include_router(studio.router)
+creator_connector.install(app)

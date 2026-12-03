@@ -35,7 +35,10 @@ async function handle(request: NextRequest, context: Context): Promise<Response>
     || /^jobs\/[a-f0-9]{32}\/file$/.test(route) && method === 'PUT'
     || /^jobs\/[a-f0-9]{32}\/(finalize|preview|revise)$/.test(route) && method === 'POST';
   if (!allowed || (method !== 'GET' && method !== 'PUT' && method !== 'POST')) return bffError(404, 'not_found');
-  return forward(request, { method, upstreamPath: '/api/studio/' + route, identity: 'required', maxBodyBytes: 256 * 1024 });
+  const submission = request.nextUrl.searchParams.get('submissionId');
+  if (submission !== null && (method !== 'GET' || !/^jobs\/[a-f0-9]{32}$/.test(route) || !/^[a-f0-9]{32}$/.test(submission))) return bffError(400, 'invalid_submission');
+  const query = submission === null ? '' : '?submissionId=' + submission;
+  return forward(request, { method, upstreamPath: '/api/studio/' + route + query, identity: 'required', maxBodyBytes: 256 * 1024 });
 }
 
 export { handle as GET, handle as POST, handle as PUT };

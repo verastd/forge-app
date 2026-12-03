@@ -230,10 +230,19 @@ def change(
         return result
 
 
-def submission_status(db: StateDB, member: str, job_id: str) -> Doc:
+def submission_status(db: StateDB, member: str, job_id: str, submission: str | None = None) -> Doc:
     """Edit coordinates for a known, owner-bound job. Excludes source and brief."""
 
     def describe(data: Doc) -> Doc:
+        current = data["job"]["currentSubmissionId"]
+        if submission is not None and submission != current:
+            row = db.query_one(
+                "SELECT content FROM studio_attempts WHERE job=? AND submission=?",
+                (job_id, submission),
+            )
+            if not row:
+                raise fail(404, "not_found")
+            data = unpack(job_id, row["content"])
         job = data["job"]
         inv = inventory(data["source"], data["signedManifest"]["manifest"]["limits"])
         result = {
@@ -244,6 +253,7 @@ def submission_status(db: StateDB, member: str, job_id: str) -> Doc:
             "expectedDraftRevision": data["draftRevision"],
             "expectedInventoryDigest": doc_hash(inv),
             "state": job["state"],
+            "current": job["currentSubmissionId"] == current,
             "files": inv["files"],
         }
         if "signedReceipt" in data:
@@ -412,9 +422,24 @@ def finalize(
     return change(db, member, job_id, "submit", apply)
 
 
-def revise(db: StateDB, member: str, job_id: str, parent: str) -> Doc:
+def revise(
+    db: StateDB, member: str, job_id: str, parent: str, *, correction_only: bool = False
+) -> Doc:
     def apply(data: Doc) -> Doc:
         job = data["job"]
+        if correction_only:
+            if parent == data.get("parentSubmissionId"):
+                previous = db.query_one(
+                    "SELECT content FROM studio_attempts WHERE job=? AND submission=?",
+                    (job_id, parent),
+                )
+                if (
+                    not previous
+                    or unpack(job_id, previous["content"])["job"]["state"] != "validation_rejected"
+                ):
+                    raise fail(409, "owner_update_required")
+            elif job["state"] != "validation_rejected":
+                raise fail(409, "owner_update_required")
         if parent == data.get("parentSubmissionId"):
             return {"submissionId": job["currentSubmissionId"]}
         if job["state"] not in ("validation_rejected", "preview_requested") or (

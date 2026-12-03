@@ -66,7 +66,9 @@ def create(body: NewJob, actor: Member, db: DB) -> Doc:
 
 
 @router.get("/jobs/{job_id}")
-def read(job_id: str, actor: Member, db: DB) -> Doc:
+def read(job_id: str, actor: Member, db: DB, submissionId: Ref | None = None) -> Doc:
+    if submissionId is not None:
+        return studio.submission_status(db, actor.member_id, job_id, submissionId)
     return studio.read(db, actor.member_id, job_id)
 
 

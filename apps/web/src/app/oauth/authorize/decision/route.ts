@@ -75,6 +75,8 @@ export async function POST(request: NextRequest): Promise<Response> {
       return new Response(null, { status: 303, headers: { location: outcome.to, 'cache-control': 'no-store' } });
     case 'invalid':
       return errorPage(400, 'invalid');
+    case 'owner':
+      return errorPage(403, 'owner');
     case 'off':
       return errorPage(404, 'off');
     case 'unavailable':

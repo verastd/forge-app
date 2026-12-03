@@ -22,6 +22,10 @@ class ToolContext:
 
     identity: Identity
     db: StateDB
+    job_id: str | None = None
+    studio_origin: str | None = None
+    grant_id: str | None = None
+    scopes: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

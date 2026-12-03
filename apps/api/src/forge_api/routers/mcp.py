@@ -80,7 +80,14 @@ async def mcp_post(
         return _rpc_error(400, "Parse error", code=mcp_server.PARSE_ERROR)
     session = mcp_server.Session(
         registry=creator_mcp.scoped_registry(grant.scopes, registry),
-        context=ToolContext(identity=grant.identity, db=db),
+        context=ToolContext(
+            identity=grant.identity,
+            db=db,
+            job_id=config.job_id,
+            studio_origin=config.consent_origin,
+            grant_id=grant.grant_id,
+            scopes=grant.scopes,
+        ),
         # One budget per grant (one connected agent): a refreshed token shares it.
         allow=lambda: limiter.allow(grant.grant_id, clock()),
     )
@@ -101,7 +108,7 @@ def _unauthorized(config: ConnectorConfig, *, token_sent: bool) -> Response:
     challenge = f'Bearer resource_metadata="{config.resource_metadata_url}"'
     # A challenge's scope means permissions required for the request. When either
     # grant is valid, let the client discover the alternatives in resource metadata.
-    if oauth_service.supported_scopes() == (oauth_service.SCOPE,):
+    if oauth_service.resource_scopes(config) == (oauth_service.SCOPE,):
         challenge += f', scope="{oauth_service.SCOPE}"'
     if token_sent:
         challenge += ', error="invalid_token"'

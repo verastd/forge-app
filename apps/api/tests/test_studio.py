@@ -892,6 +892,14 @@ def test_connector_budgets_corrections_and_receipts(client, connector_draft):
     seal = success(call("finalize_submission", request))
     assert success(call("finalize_submission", {**request, "idempotencyKey": "replay"})) == seal
     parent = status["submissionId"]
+    # Only the owner can start an update from a validated build.
+    data = studio.load(db, job_id)
+    data["job"]["state"] = "preview_requested"
+    studio.save(db, data)
+    error(
+        call("begin_submission", {**locator, "rejectedSubmissionId": parent}),
+        "owner_update_required",
+    )
     # Equivalent to a stored, signed worker rejection verified by the delivery service.
     data = studio.load(db, job_id)
     data["job"]["state"] = "validation_rejected"
@@ -904,6 +912,9 @@ def test_connector_budgets_corrections_and_receipts(client, connector_draft):
     assert (
         child["submissionId"] != parent and success(call("begin_submission", correction)) == child
     )
+    archived = success(call("get_submission_status", {**locator, "submissionId": parent}))
+    assert archived["current"] is False and archived["signedReceipt"] == seal
+    assert archived["validation"]["diagnostics"] == [{"message": "Use a greeting."}]
     status = success(call("get_submission_status", locator))
     complete = {**observed(status), "idempotencyKey": "seal-second"}
     error(call("finalize_submission", complete), "creator_rate_limited")
