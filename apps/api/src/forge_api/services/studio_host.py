@@ -15,7 +15,12 @@ LOT = "7247028"
 STAGING_BROWSER_ORIGIN = "https://multyverz-meadowbrook-staging.vercel.app"
 STAGING_CALLBACK_ORIGIN = "https://multyverz-meadowbrook-callbacks-staging.vercel.app"
 STUDIO_CALLBACK_PATHS = frozenset(
-    {"/api/forge/studio/redeem", "/api/forge/studio/recheck", "/api/forge/studio/preview"}
+    {
+        "/api/forge/studio/redeem",
+        "/api/forge/studio/recheck",
+        "/api/forge/studio/preview",
+        "/api/forge/studio/release-state",
+    }
 )
 
 
@@ -63,6 +68,9 @@ def callback_refusal(response: httpx.Response, path: str) -> ApiError:
             if response.status_code == 410 and path == "/api/forge/studio/redeem":
                 if code in ("handoff_used", "handoff_expired"):
                     return fail(410, code)
+            if (response.status_code == 409 and path == "/api/forge/studio/release-state"
+                    and code == "digest_changed"):
+                return fail(409, "stale_submission")
     return fail(503, "integration_unavailable")
 
 
@@ -83,7 +91,7 @@ def post_json(url: str, key_env: str, body: Doc, *, edge_token: str | None = Non
             trust_env=False,
         )
         path = urlsplit(url).path
-        if response.status_code in {401, 403, 410} and path in STUDIO_CALLBACK_PATHS:
+        if response.status_code in {401, 403, 409, 410} and path in STUDIO_CALLBACK_PATHS:
             raise callback_refusal(response, path)
         if response.status_code in {403, 410}:
             raise fail(403, "authority_denied")
@@ -201,3 +209,52 @@ def preview(binding: Doc, data: Doc) -> str:
     except ValueError as exc:
         raise fail(503, "preview_unavailable") from exc
     return url
+
+
+def release_state(binding: Doc, data: Doc) -> Doc:
+    job = data["job"]
+    expected = {
+        "propertyRef": binding["propertyRef"],
+        "ownerEpoch": binding["ownerEpoch"],
+        "jobId": job["jobId"],
+        "submissionId": job["currentSubmissionId"],
+    }
+    artifact = data["validation"]["artifactDigest"]
+    answer = call(
+        "/api/forge/studio/release-state",
+        {
+            "subjectRef": binding["subjectRef"],
+            "propertyRef": binding["propertyRef"],
+            "expectedEpoch": binding["ownerEpoch"],
+            "jobId": job["jobId"],
+            "submissionId": job["currentSubmissionId"],
+            "artifactDigest": artifact,
+        },
+    )
+    state, revision, receipt = answer.get("state"), answer.get("revision"), answer.get("receiptId")
+    parcel = origin("FORGE_STUDIO_HOST_ORIGIN") + "/?forgeParcel=" + LOT
+    if (
+        state not in ("unplayed", "played", "approved", "active", "superseded")
+        or any(answer.get(k) != v for k, v in expected.items())
+        or "artifactDigest" not in answer
+        or "receiptId" not in answer
+        or (
+            answer["artifactDigest"] != artifact
+            and not (state == "unplayed" and answer["artifactDigest"] is None)
+        )
+        or type(revision) is not int
+        or not 0 <= revision <= 2**53 - 1
+        or (
+            receipt is not None
+            and (
+                not isinstance(receipt, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", receipt)
+            )
+        )
+        or (state in ("active", "superseded") and not receipt)
+        or answer.get("parcelUrl") != parcel
+    ):
+        raise fail(503, "release_status_unavailable")
+    return {
+        k: answer[k]
+        for k in ("state", "revision", "receiptId", "artifactDigest", "submissionId", "parcelUrl")
+    }

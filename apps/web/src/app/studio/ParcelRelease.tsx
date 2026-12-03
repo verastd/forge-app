@@ -1,0 +1,85 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { request, StudioError } from './request';
+
+const phases = {
+  unplayed: { label: 'Ready to try privately', action: 'Try this greeting at 84 Meadowbrook Dr' },
+  played: { label: 'Tried privately · awaiting your approval', action: 'Review for 84 Meadowbrook Dr' },
+  approved: { label: 'Approved · ready to go live', action: 'Review before going live at 84 Meadowbrook Dr' },
+  active: { label: 'This greeting is live', action: 'Manage the live greeting at 84 Meadowbrook Dr' },
+  superseded: { label: 'This greeting was previously live', action: 'See the live greeting at 84 Meadowbrook Dr' },
+};
+type Release = { state: keyof typeof phases; receiptId: string | null; revision: number;
+  submissionId: string; artifactDigest: string | null; parcelUrl: string };
+
+export function ParcelRelease({ jobId, submissionId, artifact, onError }: {
+  jobId: string; submissionId: string; artifact: string; onError: (reason: unknown) => void;
+}) {
+  const [release, setRelease] = useState<Release | null>(null);
+  const [failure, setFailure] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const pendingPreview = useRef<AbortController | null>(null);
+  const [retry, setRetry] = useState(0);
+  const base = 'jobs/' + jobId;
+
+  useEffect(() => () => pendingPreview.current?.abort(), []);
+
+  useEffect(() => {
+    let sequence = 0;
+    async function load() {
+      const generation = ++sequence;
+      setRelease(null); setFailure(false);
+      try {
+        const next = await request<Release>(base + '/release-state');
+        if (generation !== sequence) return;
+        if (next.submissionId !== submissionId || (next.artifactDigest !== artifact &&
+          !(next.state === 'unplayed' && next.artifactDigest === null))) throw new StudioError('stale_submission', 409);
+        setRelease(next);
+      } catch (reason) {
+        if (generation !== sequence) return;
+        setFailure(true);
+        if (reason instanceof StudioError && [401, 403, 404, 409].includes(reason.status)) onError(reason);
+      }
+    }
+    function resume() { if (document.visibilityState === 'visible') void load(); }
+    void load();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      sequence++;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
+    };
+  }, [base, submissionId, artifact, onError, retry]);
+
+  async function openPreview() {
+    if (pendingPreview.current) return;
+    const pending = new AbortController();
+    pendingPreview.current = pending;
+    setOpening(true);
+    try {
+      const { previewUrl } = await request<{ previewUrl: string }>(base + '/preview', 'POST', { submissionId, artifactDigest: artifact }, pending.signal);
+      if (!pending.signal.aborted) window.location.assign(previewUrl);
+    } catch (reason) {
+      if (!pending.signal.aborted) onError(reason);
+    } finally {
+      pendingPreview.current = null;
+      if (!pending.signal.aborted) setOpening(false);
+    }
+  }
+  return <section aria-labelledby="parcel-release"><h2 id="parcel-release">84 Meadowbrook Dr</h2>
+    {!release && <p role="status">{failure ? 'Multyverz could not confirm the status of this greeting.' : 'Checking this greeting in Multyverz…'}</p>}
+    {failure && <><button onClick={() => setRetry(n => n + 1)}>Check again</button>
+      <button disabled={opening} onClick={() => void openPreview()}>Open private preview</button></>}
+    {release && <><p role="status">{phases[release.state].label}</p>
+      {release.state === 'active' || release.state === 'superseded'
+        ? <a href={release.parcelUrl} referrerPolicy="no-referrer">{phases[release.state].action}</a>
+        : <button disabled={opening} onClick={() => void openPreview()}>{phases[release.state].action}</button>}
+    </>}
+    <details><summary>Build details</summary><p>Validated artifact <code>{artifact}</code></p>
+      {release && <p>Property revision {release.revision}</p>}
+      {release?.receiptId && <p>Multyverz receipt <code>{release.receiptId}</code></p>}
+    </details>
+  </section>;
+}

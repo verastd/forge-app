@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST } from '../../bff/studio/[...path]/route';
+import { GET, POST } from '../../bff/studio/[...path]/route';
 import { handoffRecovery } from '../../../lib/studio-errors';
 
 const { set, forward } = vi.hoisted(() => ({ set: vi.fn(), forward: vi.fn() }));
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: 'fixture-grant' }), set }) }));
-vi.mock('../../../lib/bff-forward', () => ({ forward, isSameOrigin: () => true }));
+vi.mock('../../../lib/bff-forward', () => ({ forward, isSameOrigin: () => true,
+  bffError: (status: number, error: string) => Response.json({ error }, { status }) }));
 
 function connect() {
   return POST(new NextRequest('https://studio.example/bff/studio/connect', { method: 'POST' }),
@@ -37,5 +38,21 @@ describe('explicit property consent', () => {
     forward.mockResolvedValueOnce(Response.json({ connected: true }));
     expect((await connect()).ok).toBe(true);
     expect(set).toHaveBeenCalledOnce();
+  });
+
+  it('forwards only the authenticated read of a release and refuses owner mutations in Studio', async () => {
+    const id = 'a'.repeat(32);
+    const ctx = (action: string) => ({ params: Promise.resolve({ path: ['jobs', id, action] }) });
+    const request = (action: string, method: string) => new NextRequest(`https://studio.example/bff/studio/jobs/${id}/${action}`, { method });
+    forward.mockResolvedValueOnce(Response.json({ state: 'unplayed' }));
+    const response = await GET(request('release-state', 'GET'), ctx('release-state'));
+    expect(response.status).toBe(200);
+    expect(forward).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      method: 'GET', identity: 'required', upstreamPath: `/api/studio/jobs/${id}/release-state`,
+    }));
+    for (const action of ['release-state', 'approve', 'activate', 'rollback']) {
+      expect((await POST(request(action, 'POST'), ctx(action))).status).toBe(404);
+    }
+    expect(forward).toHaveBeenCalledOnce();
   });
 });

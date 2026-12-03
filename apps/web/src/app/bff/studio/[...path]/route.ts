@@ -31,6 +31,7 @@ async function handle(request: NextRequest, context: Context): Promise<Response>
   const method = request.method;
   const allowed = route === 'jobs' && (method === 'GET' || method === 'POST')
     || /^jobs\/[a-f0-9]{32}$/.test(route) && method === 'GET'
+    || /^jobs\/[a-f0-9]{32}\/release-state$/.test(route) && method === 'GET'
     || /^jobs\/[a-f0-9]{32}\/file$/.test(route) && method === 'PUT'
     || /^jobs\/[a-f0-9]{32}\/(finalize|preview|revise)$/.test(route) && method === 'POST';
   if (!allowed || (method !== 'GET' && method !== 'PUT' && method !== 'POST')) return bffError(404, 'not_found');

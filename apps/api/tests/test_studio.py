@@ -388,6 +388,100 @@ def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatc
     assert client.get(route, headers=owner).json()["job"]["state"] == "preview_requested"
     assert get_state_db().query_one("SELECT complete FROM studio_outbox")["complete"] == 1
 
+    # An update gets a new submission; the validated bytes and signed worker evidence stay intact.
+    from forge_api.services.studio_contract import unpack
+
+    job_id, submission = data["job"]["jobId"], data["job"]["currentSubmissionId"]
+    target = {"submissionId": submission, "artifactDigest": "sha256:" + "0" * 64}
+    assert client.post(route + "/preview", headers=owner, json=target).status_code == 409
+    assert (
+        client.post(
+            route + "/revise", headers=owner, json={"parentSubmissionId": "old"}
+        ).status_code
+        == 409
+    )
+    parent = {"parentSubmissionId": submission}
+    next_submission = client.post(route + "/revise", headers=owner, json=parent).json()
+    assert next_submission["submissionId"] != submission
+    assert client.post(route + "/revise", headers=owner, json=parent).json() == next_submission
+    assert client.get(route + "/release-state", headers=owner).status_code == 409
+    fresh = client.get(route, headers=owner).json()
+    assert fresh["parentSubmissionId"] == submission and fresh["source"] == data["source"]
+    assert "validation" not in fresh and "signedReceipt" not in fresh
+    row = get_state_db().query_one(
+        "SELECT content FROM studio_attempts WHERE job=? AND submission=?", (job_id, submission)
+    )
+    archived = unpack(job_id, row["content"])
+    assert archived["validationEnvelope"] == envelope and archived["source"] == fresh["source"]
+
+
+def test_release_read_bound_to_owner_and_validated_submission(client, setup, monkeypatch):
+    from forge_api.services import studio
+
+    owner, other = setup
+    route = job(client, owner)
+    data = client.get(route, headers=owner).json()
+    job_id, submission = data["job"]["jobId"], data["job"]["currentSubmissionId"]
+    assert client.get(route + "/release-state", headers=owner).status_code == 409
+    db = get_state_db()
+    data = studio.load(db, job_id)
+    digest = "sha256:" + "b" * 64
+    data["validation"] = {"status": "passed", "artifactDigest": digest}
+    data["job"]["state"] = "preview_requested"
+    studio.save(db, data)
+    monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", "https://host.example")
+    original_call = host.call
+    shape = {
+        "jobId": job_id,
+        "submissionId": submission,
+        "propertyRef": proof()["propertyRef"],
+        "ownerEpoch": proof()["ownerEpoch"],
+        "artifactDigest": digest,
+        "state": "active",
+        "receiptId": "host-receipt",
+        "revision": 2,
+        "parcelUrl": "https://host.example/?forgeParcel=7247028",
+    }
+    reply = shape.copy()
+
+    def callback(path, payload):
+        if path == "/api/forge/studio/recheck":
+            return original_call(path, payload)
+        assert path == "/api/forge/studio/release-state"
+        assert payload == {
+            "jobId": job_id,
+            "submissionId": submission,
+            "artifactDigest": digest,
+            "propertyRef": proof()["propertyRef"],
+            "subjectRef": proof()["subjectRef"],
+            "expectedEpoch": proof()["ownerEpoch"],
+        }
+        return reply
+
+    monkeypatch.setattr(host, "call", callback)
+    for state in ("unplayed", "played", "approved", "active", "superseded"):
+        reply.update(state=state, artifactDigest=None if state == "unplayed" else digest)
+        response = client.get(route + "/release-state", headers=owner)
+        assert response.status_code == 200
+        assert response.json()["state"] == state and response.json()["receiptId"] == "host-receipt"
+        assert "propertyRef" not in response.json()
+    for patch in (
+        {"submissionId": "other"},
+        {"jobId": "other"},
+        {"ownerEpoch": "other"},
+        {"propertyRef": "other"},
+        {"artifactDigest": "wrong"},
+        {"receiptId": None},
+        {"revision": True},
+        {"parcelUrl": "https://other.example/"},
+        {"state": "other"},
+    ):
+        reply = {**shape, **patch}
+        assert client.get(route + "/release-state", headers=owner).status_code == 503
+    assert client.get(route + "/release-state", headers=other).status_code == 404
+    for action in ("approve", "activate", "rollback"):
+        assert client.post(route + "/" + action, headers=owner).status_code == 404
+
 
 def test_private_host_transport(monkeypatch):
     import httpx
@@ -431,6 +525,7 @@ def test_private_host_transport(monkeypatch):
          "entitlement_revoked"),
         ("redeem", 410, {"error": "handoff_expired"}, 410, "handoff_expired"),
         ("redeem", 403, {"error": "unknown"}, 503, "integration_unavailable"),
+        ("release-state", 409, {"error": "digest_changed"}, 409, "stale_submission"),
         ("redeem", 403, None, 503, "integration_unavailable"),
     ],
 )

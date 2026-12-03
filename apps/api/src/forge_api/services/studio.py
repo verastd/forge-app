@@ -169,6 +169,7 @@ def read(db: StateDB, member: str, job_id: str) -> Doc:
                 "signedManifest",
                 "source",
                 "draftRevision",
+                "parentSubmissionId",
                 "signedReceipt",
                 "validation",
             )
@@ -289,14 +290,16 @@ def revise(db: StateDB, member: str, job_id: str, parent: str) -> Doc:
         job = data["job"]
         if parent == data.get("parentSubmissionId") and job["state"] == "drafting":
             return {"submissionId": job["currentSubmissionId"]}
-        if job["state"] != "validation_rejected" or job["currentSubmissionId"] != parent:
+        if job["state"] not in ("validation_rejected", "preview_requested") or (
+            job["currentSubmissionId"] != parent
+        ):
             raise fail(409, "stale_submission")
         db.execute(
             "INSERT INTO studio_attempts VALUES (?,?,?)", (job_id, parent, pack(job_id, data))
         )
         data.update(parentSubmissionId=parent, draftRevision=1)
         for field in ("signedReceipt", "validationEnvelope", "validation", "finalize"):
-            data.pop(field)
+            data.pop(field, None)
         job.update(state="drafting", currentSubmissionId=new_id())
         save(db, data)
         return {"submissionId": job["currentSubmissionId"]}
@@ -304,11 +307,38 @@ def revise(db: StateDB, member: str, job_id: str, parent: str) -> Doc:
     return change(db, member, job_id, "draft", apply)
 
 
-def playable(db: StateDB, member: str, job_id: str) -> Doc:
+def playable(
+    db: StateDB,
+    member: str,
+    job_id: str,
+    submission: str | None = None,
+    artifact: str | None = None,
+) -> Doc:
     binding, until = authorized(db, member, job_id, "preview")
     data = load(db, job_id)
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
+    if submission is not None and (
+        submission != data["job"]["currentSubmissionId"]
+        or artifact != data["validation"]["artifactDigest"]
+    ):
+        raise fail(409, "stale_submission")
     url = host.preview(binding, data)
-    fence(db, member, binding, until)
+    with db.transaction():
+        fence(db, member, binding, until)
+        if load(db, job_id)["job"]["currentSubmissionId"] != data["job"]["currentSubmissionId"]:
+            raise fail(409, "stale_submission")
     return {"previewUrl": url}
+
+
+def release_state(db: StateDB, member: str, job_id: str) -> Doc:
+    binding, until = authorized(db, member, job_id, "context")
+    data = load(db, job_id)
+    if data["job"]["state"] != "preview_requested":
+        raise fail(409, "preview_pending")
+    answer = host.release_state(binding, data)
+    with db.transaction():
+        fence(db, member, binding, until)
+        if load(db, job_id)["job"]["currentSubmissionId"] != data["job"]["currentSubmissionId"]:
+            raise fail(409, "stale_submission")
+    return answer

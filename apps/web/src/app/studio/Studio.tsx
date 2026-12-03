@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { openOwnerHandoff } from './owner-handoff';
+import { ParcelRelease } from './ParcelRelease';
+import { request, StudioError } from './request';
 import { handoffRecovery } from '../../lib/studio-errors';
 import styles from './studio.module.css';
 
@@ -12,26 +14,11 @@ type Status = {
   inventory: { files: { path: string; digest: string }[] };
   inventoryDigest: string;
   draftRevision: number;
+  parentSubmissionId?: string;
   signedReceipt?: { receipt: { receiptId: string; fileCount: number } };
-  validation?: { status: string; diagnostics?: { message: string }[] };
+  validation?: { status: string; artifactDigest?: string; diagnostics?: { message: string }[] };
 };
 type Parcel = { propertyName: string; jobIds: string[] };
-
-class StudioError extends Error {
-  constructor(readonly code: string, readonly status: number) { super(code); }
-}
-
-async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const result = await fetch('/bff/studio/' + path, {
-    method, cache: 'no-store', credentials: 'same-origin',
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  });
-  if (!result.ok) {
-    const error = await result.json().catch(() => ({})) as { error?: string };
-    throw new StudioError(error.error ?? 'unavailable', result.status);
-  }
-  return await result.json() as T;
-}
 
 const messages: Record<string, string> = {
   not_found: 'Connect your Multyverz property to start a private Studio project.',
@@ -56,7 +43,7 @@ const messages: Record<string, string> = {
 const states: Record<string, string> = {
   drafting: 'Draft', submitted: 'Submitted · waiting for validation', validating: 'Validating',
   validation_rejected: 'Changes needed', validation_unavailable: 'Validation unavailable',
-  preview_requested: 'Validation passed · request your private preview',
+  preview_requested: 'Validation passed',
 };
 
 export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: boolean; parcelUrl: string | null }) {
@@ -71,7 +58,6 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
   const [recovery, setRecovery] = useState<ReturnType<typeof handoffRecovery>>(null);
   const [waitingForOwner, setWaitingForOwner] = useState(false);
   const stopHandoff = useRef<(() => void) | null>(null);
-  const [preview, setPreview] = useState('');
 
   const pendingEdit = useRef<{ payload: string; key: string } | null>(null);
 
@@ -87,19 +73,19 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
 
   function receive(data: Status, prefer = 'src/main.js') {
     const selected = prefer in data.source ? prefer : Object.keys(data.source)[0] ?? prefer;
-    setItem(data); setPath(selected); setText(data.source[selected] ?? ''); setPreview('');
+    setItem(data); setPath(selected); setText(data.source[selected] ?? '');
   }
-  function report(reason: unknown) {
+  const report = useCallback((reason: unknown) => {
     const action = reason instanceof StudioError
       ? (reason.code === 'not_found' ? 'connect' : handoffRecovery(reason.code)) : null;
     setRecovery(action);
     if (action) setConnect(false);
     if (reason instanceof StudioError && [401, 403, 404].includes(reason.status)) {
-      setItem(null); setParcel(null); setText(''); setPreview('');
+      setItem(null); setParcel(null); setText('');
     }
     setError(reason instanceof StudioError && messages[reason.code]
       || 'Studio could not complete this request. Check the connection and try again.');
-  }
+  }, []);
   async function refresh() {
     const p = await request<Parcel>('jobs');
     setParcel(p);
@@ -116,7 +102,7 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
       } catch (reason) { if (active) report(reason); }
     })();
     return () => { active = false; };
-  }, [handoff]);
+  }, [handoff, report]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true); setError(''); setRecovery(null);
@@ -173,16 +159,16 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
           }); await refresh();
         })}>Submit for validation</button>
       </>}
-      {item.signedReceipt && <p>Receipt <code>{item.signedReceipt.receipt.receiptId}</code> · {item.signedReceipt.receipt.fileCount} files</p>}
+      {item.signedReceipt && <details><summary>Submission receipt</summary><p><code>{item.signedReceipt.receipt.receiptId}</code> · {item.signedReceipt.receipt.fileCount} files</p></details>}
       {item.validation?.diagnostics?.map((d, i) => <p key={i}>{d.message}</p>)}
-      {item.job.state === 'validation_rejected' && <button disabled={busy} onClick={() => void run(async () => {
+      {item.job.state === 'preview_requested' && item.validation?.artifactDigest && <ParcelRelease
+        key={item.job.currentSubmissionId} jobId={item.job.jobId} submissionId={item.job.currentSubmissionId}
+        artifact={item.validation.artifactDigest} onError={report} />}
+      {(item.job.state === 'validation_rejected' || item.job.state === 'preview_requested') && <button disabled={busy} onClick={() => void run(async () => {
         await request(base + '/revise', 'POST', { parentSubmissionId: item.job.currentSubmissionId });
         await refresh();
-      })}>Revise source</button>}
-      {item.job.state === 'preview_requested' && <button disabled={busy} onClick={() => void run(async () => {
-        setPreview((await request<{ previewUrl: string }>(base + '/preview', 'POST')).previewUrl);
-      })}>Get private preview</button>}
-      {preview && <a href={preview} target="_blank" rel="noopener noreferrer">Play on 84 Meadowbrook Dr</a>}
+      })}>{item.job.state === 'validation_rejected' ? 'Revise source' : 'Create an update'}</button>}
+      {item.job.state === 'drafting' && item.parentSubmissionId && parcelUrl && <a href={parcelUrl} referrerPolicy="no-referrer">View 84 Meadowbrook Dr in Multyverz</a>}
     </section>}
     {!connect && !recovery && <button disabled={busy} onClick={() => {
       if (!dirty || window.confirm('Discard your unsaved edit and reload the saved project?')) void run(refresh);

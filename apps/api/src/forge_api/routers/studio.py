@@ -41,6 +41,11 @@ class Revision(Wire):
     parentSubmissionId: Ref
 
 
+class PreviewTarget(Wire):
+    submissionId: Ref
+    artifactDigest: Digest
+
+
 @router.post("/connect")
 def connect(body: Handoff, actor: Member, db: DB) -> Doc:
     studio.connect(db, actor.member_id, body.code)
@@ -83,5 +88,16 @@ def revise(job_id: str, body: Revision, actor: Member, db: DB) -> Doc:
 
 
 @router.post("/jobs/{job_id}/preview")
-def preview(job_id: str, actor: Member, db: DB) -> Doc:
-    return studio.playable(db, actor.member_id, job_id)
+def preview(job_id: str, actor: Member, db: DB, body: PreviewTarget | None = None) -> Doc:
+    return studio.playable(
+        db,
+        actor.member_id,
+        job_id,
+        body.submissionId if body else None,
+        body.artifactDigest if body else None,
+    )
+
+
+@router.get("/jobs/{job_id}/release-state")
+def release_state(job_id: str, actor: Member, db: DB) -> Doc:
+    return studio.release_state(db, actor.member_id, job_id)
