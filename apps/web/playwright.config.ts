@@ -106,6 +106,8 @@ export default defineConfig({
         FORGE_API_ASSERTION_SECRET: ASSERTION_SECRET,
         FORGE_PUBLIC_ORIGIN: LIVE_URL,
         FORGE_API_URL: 'http://127.0.0.1:9',
+        FORGE_FLAGS_JSON: JSON.stringify({ creator_studio: true }),
+        FORGE_STUDIO_CREATOR_ORIGIN: 'https://connector.example',
         // Live-only: makes `signInAvailability()` resolve to 'github', so
         // /auth/signin and /auth/callback's error paths are testable without
         // ever reaching github.com.
