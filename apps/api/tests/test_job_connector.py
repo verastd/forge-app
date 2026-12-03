@@ -127,6 +127,7 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     assert call("finalize_submission", finalize)["structuredContent"] == receipt
     status = call("get_submission_status", locator)["structuredContent"]
     assert status["signedReceipt"] == receipt
+    assert "privateUpdate" not in status
     assert status["statusUrl"] == web + "/studio/receipts/" + job_id + "/" + status["submissionId"]
     url = route + "?submissionId=" + status["submissionId"]
     assert client.get(url, headers=owner).json()["signedReceipt"] == receipt
@@ -178,6 +179,10 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     assert reconnected["signedReceipt"] == receipt
     assert reconnected["validation"]["status"] == "passed"
     assert reconnected["placement"] == {"state": "unavailable"}
+    assert reconnected["privateUpdate"] == {
+        "tool": "creator_start_private_update",
+        "arguments": {**locator, "parentSubmissionId": reconnected["submissionId"]},
+    }
     with monkeypatch.context() as host_status:
         host_status.setattr(
             studio_host, "release_state", lambda *_: {"state": "unplayed", "revision": 3}
@@ -185,7 +190,15 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
         status = call("get_submission_status", locator)["structuredContent"]
         assert status["placement"] == {"state": "unplayed", "propertyRevision": 3}
     refused = call("submit_source_file", {**edit, "idempotencyKey": "after-reconnect"})
-    assert refused["isError"] and "submission_sealed" in refused["content"][0]["text"]
+    assert refused["isError"]
+    message = refused["content"][0]["text"]
+    for hint in ("submission_sealed (409)", "creator_start_private_update", "Refresh tools list"):
+        assert hint in message
+    mistaken = call("begin_submission", {**locator, "rejectedSubmissionId": status["submissionId"]})
+    assert mistaken["isError"] and "owner_update_required" in mistaken["content"][0]["text"]
+    assert "creator_start_private_update" in mistaken["content"][0]["text"]
+    untouched = call("get_submission_status", locator)["structuredContent"]
+    assert untouched["signedReceipt"] == receipt and untouched["files"] == reconnected["files"]
     assert_same_private_successor(call, locator, reconnected)
 
 
@@ -220,3 +233,4 @@ def assert_same_private_successor(call, locator, parent):
     ]
     assert not archived["current"] and archived["signedReceipt"] == parent["signedReceipt"]
     assert archived["validation"] == parent["validation"]
+    assert "privateUpdate" not in archived and "privateUpdate" not in current

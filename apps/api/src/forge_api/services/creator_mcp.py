@@ -35,7 +35,7 @@ _INSTRUCTIONS = (
 )
 
 
-def _query(call: Callable[[], dict[str, Any]]) -> ToolOutput:
+def _query(call: Callable[[], dict[str, Any]], *, job_scoped: bool = False) -> ToolOutput:
     try:
         result = call()
     except ValidationError:
@@ -70,6 +70,13 @@ def _query(call: Callable[[], dict[str, Any]]) -> ToolOutput:
         message = messages.get(
             code, fallback.get(exc.status_code, "Studio could not complete the operation.")
         )
+        if job_scoped and code in {"submission_sealed", "owner_update_required"}:
+            message += (
+                " Read creator_get_submission_status for the current job. For a requested edit "
+                "to a passing submission, follow its privateUpdate action. If "
+                "creator_start_private_update is missing in Claude, open the Forge connector's "
+                "menu and choose Refresh tools list."
+            )
         safe_code = code if re.fullmatch("[a-z0-9_]{1,64}", code) else "studio_error"
         retry = exc.payload.get("retryAfter")
         if type(retry) is int and retry > 0:
@@ -233,6 +240,11 @@ class PlacementStatus(Wire):
     propertyRevision: int | None = None
 
 
+class PrivateUpdateAction(Wire):
+    tool: Literal["creator_start_private_update"]
+    arguments: StartUpdate
+
+
 class SubmissionStatus(DraftState):
     state: str
     current: bool
@@ -241,6 +253,7 @@ class SubmissionStatus(DraftState):
     signedReceipt: SignedReceipt | None = None
     validation: dict[str, Any] | None = None
     placement: PlacementStatus | None = None
+    privateUpdate: PrivateUpdateAction | None = None
 
 
 class Correction(Wire):
@@ -281,6 +294,17 @@ def _status(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
                 }:
                     raise
                 status["placement"] = {"state": "unavailable"}
+            if (
+                status.get("validation", {}).get("status") == "passed"
+                and status.get("signedReceipt")
+            ):
+                status["privateUpdate"] = {
+                    "tool": "creator_start_private_update",
+                    "arguments": {
+                        "jobId": request.jobId,
+                        "parentSubmissionId": status["submissionId"],
+                    },
+                }
         return status
 
     return _query(run)
@@ -297,7 +321,7 @@ def _correct(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
             parent_kind="rejected",
         )
 
-    return _query(run)
+    return _query(run, job_scoped=ctx.job_id is not None)
 
 
 def _start_update(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
@@ -344,7 +368,7 @@ def _edit(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
             guard=guard,
         )
 
-    return _query(run)
+    return _query(run, job_scoped=ctx.job_id is not None)
 
 
 def _finalize(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
@@ -357,7 +381,7 @@ def _finalize(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
             ctx.db, ctx.identity.member_id, request.jobId, request, channel="mcp"
         )
 
-    return _query(run)
+    return _query(run, job_scoped=ctx.job_id is not None)
 
 
 _WRITE_HINTS = {**_READ_HINTS, "readOnlyHint": False}
