@@ -67,7 +67,9 @@ Studio reads the current submission's state through `GET /api/studio/jobs/{jobId
 
 ### Native Claude access to a selected Studio job
 
-The owner opens a draft in Studio and chooses **Set up Claude for this draft**. Studio supplies a job-specific connector URL and a prompt containing the job and attempt IDs. The protected Studio consent screen names the signed-in account, property, job and effective permissions. A new grant applies to that job. The gateway sends only the configured creator routes to the private Studio API. The existing contributor endpoint continues serving its original grants.
+The owner chooses **Connect to Claude** in Studio. Claude opens its connector form with the project URL filled in. If the connector is already installed and its grant was revoked, **Reconnect in Claude** opens the connector list for fresh consent. Both paths work after validation. The protected Studio consent screen names the signed-in account, property, job and effective permissions. A grant applies to that job across its updates.
+
+When the owner returns to Studio, it checks the current grant. **Open in Claude** starts a web chat with the selected job and attempt already in the opening message. The owner sends the message and describes the change in their own words. For a sealed submission the message requests its status and validation results. The connector retrieves the signed brief and permitted source through authenticated tools.
 
 The job URL serves MCP discovery, PKCE registration, consent, refresh and revocation using Studio’s durable store. The gateway holds no creator signing key. Each Studio web consent assertion covers the exact operation and request body. Each tool checks the member’s current title and ownership period. The connector may start a correction of a rejected submission. Starting an update from a validated build is an owner action in Studio.
 

@@ -6,8 +6,9 @@ import json
 
 from fastapi.testclient import TestClient
 
-from forge_api.services import studio_host
+from forge_api.services import studio, studio_host
 from forge_api.services.identity import mint_assertion
+from forge_api.services.state import get_state_db
 from forge_api.studio_staging import app
 
 from .conftest import USER_LOGIN, USER_SUB
@@ -129,10 +130,12 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     assert client.get(url, headers=owner).json()["signedReceipt"] == receipt
     assert client.get(url, headers=second).status_code == 404
     assert client.post("/creator/" + "b" * 32 + "/mcp", headers=headers, json={}).status_code == 401
-    monkeypatch.setattr(
-        studio_host, "call", lambda path, body: proof(body["operation"], ownerEpoch="new-owner")
-    )
-    assert call("get_submission_status", locator)["isError"]
+    with monkeypatch.context() as changed_title:
+        changed_title.setattr(
+            studio_host, "call", lambda path, body: proof(body["operation"], ownerEpoch="new-owner")
+        )
+        assert call("get_submission_status", locator)["isError"]
+        assert consent("approve", params).status_code == 403
     assert consent("grants", {}, "1072").json()["agents"] == []
     grant = consent("grants", {}).json()["agents"][0]["id"]
     monkeypatch.setenv("FORGE_STUDIO_CONNECTOR_SUBMIT", "0")
@@ -145,3 +148,27 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
         ).status_code
         == 400
     )
+
+    # The validation worker has finished before the owner reconnects the installed client.
+    db = get_state_db()
+    data = studio.load(db, job_id)
+    data["validation"] = {"status": "passed", "artifactDigest": "sha256:" + "b" * 64}
+    data["job"]["state"] = "preview_requested"
+    studio.save(db, data)
+    key = new_pkce()
+    reconnect = authorize_params(registration, key, resource=resource)
+    del reconnect["scope"]
+    decision = consent("approve", reconnect)
+    assert decision.status_code == 200
+    code = query_of(decision.json()["redirectTo"])["code"]
+    fresh = client.post(token_url, data={**form, "code_verifier": key.verifier, "code": code})
+    assert fresh.status_code == 200
+    assert client.post(rpc_url, headers=headers, json={}).status_code == 401
+    headers = {"Authorization": "Bearer " + fresh.json()["access_token"]}
+    grants = consent("grants", {}).json()["agents"]
+    assert len(grants) == 1 and grants[0]["id"] != grant
+    reconnected = call("get_submission_status", locator)["structuredContent"]
+    assert reconnected["signedReceipt"] == receipt
+    assert reconnected["validation"]["status"] == "passed"
+    refused = call("submit_source_file", {**edit, "idempotencyKey": "after-reconnect"})
+    assert refused["isError"] and "submission_sealed" in refused["content"][0]["text"]

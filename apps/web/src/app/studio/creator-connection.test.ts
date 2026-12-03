@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { creatorJob, creatorOrigin, creatorPrompt } from '../../lib/creator-connection';
+import { claudeChatUrl, claudeConnectUrl, creatorJob, creatorOrigin } from '../../lib/creator-connection';
 import { GET } from './claude/[job]/authorize/route';
 import { NextRequest } from 'next/server';
 
@@ -32,9 +32,21 @@ describe('a Claude connection to the selected Studio job', () => {
     expect(next.searchParams.get('state')).toBe('abc');
     expect((await route('resource=' + encodeURIComponent(gateway + '/mcp'))).status).toBe(400);
   });
-  it('names the saved job and attempt and asks for the signed receipt and status link', () => {
-    const prompt = creatorPrompt(job, submission);
-    for (const item of [job, submission, 'signed manifest', 'signed receipt', 'private Studio status link'])
-      expect(prompt).toContain(item);
+  it('fills the native connector form for the exact job', () => {
+    const link = new URL(claudeConnectUrl(gateway, job));
+    expect(link.origin + link.pathname).toBe('https://claude.ai/customize/connectors');
+    expect(Object.fromEntries(link.searchParams)).toEqual({
+      modal: 'add-custom-connector', connectorName: 'Forge Studio', connectorUrl: resource,
+    });
+  });
+  it('opens an addressed Claude chat for the draft or sealed submission', () => {
+    for (const editable of [true, false]) {
+      const link = new URL(claudeChatUrl(job, submission, editable));
+      expect(link.origin + link.pathname).toBe('https://claude.ai/new');
+      const message = link.searchParams.get('q')!;
+      expect(message).toContain(job);
+      expect(message).toContain(submission);
+      expect(message).toContain(editable ? 'still the current attempt' : 'Keep it read-only');
+    }
   });
 });

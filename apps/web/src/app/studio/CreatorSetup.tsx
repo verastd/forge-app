@@ -1,55 +1,96 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ConnectedAgentList } from '@forge/shared';
-import { CopyUrl } from '../connect/CopyUrl';
-import { creatorPrompt } from '../../lib/creator-connection';
+import { ConnectedAgentSchema } from '@forge/shared';
+import { claudeChatUrl, claudeConnectors, claudeConnectUrl } from '../../lib/creator-connection';
+
+const grantSchema = ConnectedAgentSchema.pick({ id: true, scopes: true, clientName: true, redirectHost: true });
+type Grant = ReturnType<typeof grantSchema.parse>;
 
 export function CreatorSetup({ origin, job, submission, login, draft }: {
   origin: string; job: string; submission: string; login: string; draft: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [agents, setAgents] = useState<ConnectedAgentList | null>(null);
+  const [agents, setAgents] = useState<Grant[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState('');
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const endpoint = '/bff/studio/claude/' + job;
-  const prompt = creatorPrompt(job, submission);
+
   useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    setFailed(false);
-    void fetch(endpoint, { cache: 'no-store', signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error();
-      const result = await response.json() as ConnectedAgentList;
-      if (!controller.signal.aborted) setAgents(result);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [endpoint, open, refresh]);
-  return <section><button aria-expanded={open} onClick={() => setOpen(!open)}>
-    {draft ? 'Set up Claude for this draft' : 'Manage Claude access'}</button>
-    {open && <>
-      {draft && <><p>In Claude’s connector settings, add a custom connector with this URL. Choose Connect and review the permissions in Studio as <strong>{login}</strong>.</p>
-        <CopyUrl url={origin + '/creator/' + job + '/mcp'} />
-        <a href="https://claude.ai/settings/connectors" target="_blank" rel="noreferrer">Open Claude connectors</a>
-        <label htmlFor="claude-prompt">Paste this into your Claude chat, then describe your change.</label>
-        <textarea id="claude-prompt" readOnly value={prompt} />
-        <button onClick={async () => {
-          try { await navigator.clipboard.writeText(prompt); setMessage('Prompt copied.'); }
-          catch { setMessage('Select the prompt and copy it manually.'); }
-        }}>Copy job prompt</button></>}
-      <p role="status">{message}</p>
-      <h3>Connections for this job</h3>
-      {failed ? <p role="alert">Studio could not check access.</p> : agents?.agents.length === 0 ? <p>No connected agents.</p> : null}
-      {agents?.agents.map(agent => <p key={agent.id}>{agent.clientName} · {agent.scopes?.join(', ')} <button onClick={async () => {
+    let pending: AbortController;
+    function check() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      void (async () => {
         try {
-          const response = await fetch(endpoint + '?grant=' + encodeURIComponent(agent.id), { method: 'DELETE' });
+          const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal });
           if (!response.ok) throw new Error();
-          setAgents(await response.json() as ConnectedAgentList);
-          setMessage('Disconnected. Future calls with this grant are denied.');
-        } catch { setMessage('Studio could not disconnect this grant. Check access and try again.'); }
-      }}>Disconnect</button></p>)}
-      <button onClick={() => setRefresh(n => n + 1)}>Check connections</button>
-    </>}
+          const grants = grantSchema.array().parse((await response.json()).agents);
+          if (!controller.signal.aborted) {
+            setAgents(grants);
+            setFailed(false);
+          }
+        } catch {
+          if (!controller.signal.aborted) {
+            setAgents(null);
+            setFailed(true);
+          }
+        }
+      })();
+    }
+    function onVisible() {
+      if (document.visibilityState === 'visible') check();
+    }
+    check();
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      pending.abort();
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [endpoint, refresh]);
+
+  async function disconnect(grant: string) {
+    setDisconnecting(grant);
+    setMessage('');
+    try {
+      const response = await fetch(endpoint + '?grant=' + encodeURIComponent(grant), { method: 'DELETE' });
+      if (!response.ok) throw new Error();
+      const remaining = grantSchema.array().parse((await response.json()).agents);
+      setAgents(remaining);
+      setFailed(false);
+      setMessage('Disconnected.');
+    } catch {
+      setMessage('Studio could not confirm the disconnect. Check the connection and try again.');
+    } finally {
+      setDisconnecting(null);
+      setRefresh(n => n + 1);
+    }
+  }
+
+  const connected = agents?.some(agent => agent.redirectHost === 'claude.ai'
+    && agent.scopes?.includes('forge.creator.read')
+    && agent.scopes.includes('forge.creator.submit'));
+
+  return <section aria-label="Claude connection">
+    {failed ? <p role="alert">Studio could not check Claude access.</p>
+      : agents === null ? <p role="status">Checking Claude access…</p>
+      : connected ? <>
+        <a href={claudeChatUrl(job, submission, draft)} target="_blank" rel="noreferrer">Open in Claude</a>
+        <p>{draft ? 'Send the opening message, then describe your change.' : 'Send the opening message to review this submission in Claude.'}</p>
+      </> : <>
+        <a href={claudeConnectUrl(origin, job)} target="_blank" rel="noreferrer">Connect to Claude</a>
+        <p>Approve access as <strong>{login}</strong>, then return here to open the project in Claude.</p>
+        <p>Already added Forge to Claude? <a href={claudeConnectors} target="_blank" rel="noreferrer">Reconnect in Claude</a> and choose Connect on your existing connector.</p>
+      </>}
+    {message && <p role="status">{message}</p>}
+    {(failed || (agents !== null && !connected)) && <button onClick={() => setRefresh(n => n + 1)}>Check connections</button>}
+    {!!agents?.length && <details><summary>Manage Claude access</summary>
+      {agents.map(agent => <p key={agent.id}>{agent.clientName} · {agent.scopes?.join(', ')} <button
+        disabled={disconnecting !== null} onClick={() => void disconnect(agent.id)}>Disconnect</button></p>)}
+    </details>}
   </section>;
 }

@@ -14,6 +14,21 @@ export function creatorJob(resource?: string): string | null {
   return /^\/creator\/([0-9a-f]{32})\/mcp$/.exec(resource.slice(origin.length))?.[1] ?? null;
 }
 
-export function creatorPrompt(job: string, submission: string): string {
-  return `Use the Forge connector for Studio job ${job}, attempt ${submission}. Read its signed manifest and current status. Stop if the current attempt differs. Ask what I want to change in the greeting, then read the relevant files and edit that draft. Finalize the exact inventory and give me its signed receipt and private Studio status link. If validation fails, show the diagnostics and help me correct this attempt. I will review the preview in Studio.`;
+export const claudeConnectors = 'https://claude.ai/customize/connectors';
+
+export function claudeConnectUrl(origin: string, job: string): string {
+  const url = new URL(claudeConnectors);
+  url.searchParams.set('modal', 'add-custom-connector');
+  url.searchParams.set('connectorName', 'Forge Studio');
+  url.searchParams.set('connectorUrl', `${origin}/creator/${job}/mcp`);
+  return url.href;
+}
+
+export function claudeChatUrl(job: string, submission: string, editable: boolean): string {
+  const request = editable
+    ? 'Check that this is still the current attempt, then ask what I want to change.'
+    : 'Show me the status and any validation results for this submission. Keep it read-only.';
+  const url = new URL('https://claude.ai/new');
+  url.searchParams.set('q', `Use my Forge Studio connector to open job ${job}, attempt ${submission}. Read its signed manifest and status. ${request}`);
+  return url.href;
 }
