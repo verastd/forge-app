@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { openOwnerHandoff } from './owner-handoff';
 import styles from './studio.module.css';
 
 type Status = {
@@ -32,15 +33,15 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 }
 
 const messages: Record<string, string> = {
-  not_found: 'Open 84 Meadowbrook Dr in Multyverz and choose Create with Forge.',
+  not_found: 'Connect your Multyverz property to start a private Studio project.',
   studio_disabled: 'Studio is currently closed.',
   stale_file: 'This file has changed in another session. Refresh to load the saved version.',
   stale_submission: 'The project changed. Refresh and review the saved files before submitting.',
   entitlement_revoked: 'Multyverz could not confirm your current access to this property.',
-  authority_denied: 'Multyverz declined this request. Reopen Studio from the property.',
+  authority_denied: 'Multyverz could not confirm access. Reconnect to check who currently owns the property.',
   already_linked: 'This property identity is already connected to another Forge account.',
-  handoff_used: 'This invitation has already been used. Reopen Studio from the property.',
-  handoff_expired: 'The invitation expired. Reopen Studio from the property.',
+  handoff_used: 'This invitation has already been used. Reconnect to request another.',
+  handoff_expired: 'The invitation expired. Reconnect to request another.',
   source_limit: 'This file exceeds the text submission limit.',
   preview_pending: 'The preview is still being prepared.',
   preview_unavailable: 'The host could not open the preview. You can try again.',
@@ -51,7 +52,7 @@ const states: Record<string, string> = {
   preview_requested: 'Validation passed · request your private preview',
 };
 
-export function Studio({ login, handoff }: { login: string; handoff: boolean }) {
+export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: boolean; parcelUrl: string | null }) {
   const [connect, setConnect] = useState(handoff);
   const [parcel, setParcel] = useState<Parcel | null>(null);
   const [item, setItem] = useState<Status | null>(null);
@@ -60,15 +61,31 @@ export function Studio({ login, handoff }: { login: string; handoff: boolean }) 
   const [brief, setBrief] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [needsHandoff, setNeedsHandoff] = useState(false);
+  const [waitingForOwner, setWaitingForOwner] = useState(false);
+  const stopHandoff = useRef<(() => void) | null>(null);
   const [preview, setPreview] = useState('');
 
   const pendingEdit = useRef<{ payload: string; key: string } | null>(null);
+
+  useEffect(() => () => stopHandoff.current?.(), []);
+
+  function openProperty() {
+    if (!parcelUrl || stopHandoff.current) return;
+    setError(''); setWaitingForOwner(true);
+    stopHandoff.current = openOwnerHandoff(parcelUrl, message => {
+      stopHandoff.current = null; setWaitingForOwner(false); setError(message);
+    }, () => window.location.replace('/studio'));
+  }
 
   function receive(data: Status, prefer = 'src/main.js') {
     const selected = prefer in data.source ? prefer : Object.keys(data.source)[0] ?? prefer;
     setItem(data); setPath(selected); setText(data.source[selected] ?? ''); setPreview('');
   }
   function report(reason: unknown) {
+    const lostHandoff = reason instanceof StudioError && ['authority_denied', 'handoff_expired', 'handoff_used', 'not_found'].includes(reason.code);
+    setNeedsHandoff(lostHandoff);
+    if (lostHandoff) setConnect(false);
     if (reason instanceof StudioError && [401, 403, 404].includes(reason.status)) {
       setItem(null); setParcel(null); setText(''); setPreview('');
     }
@@ -94,7 +111,7 @@ export function Studio({ login, handoff }: { login: string; handoff: boolean }) 
   }, [handoff]);
 
   async function run(action: () => Promise<void>) {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setNeedsHandoff(false);
     try { await action(); } catch (reason) { report(reason); } finally { setBusy(false); }
   }
   const base = 'jobs/' + item?.job.jobId;
@@ -102,6 +119,13 @@ export function Studio({ login, handoff }: { login: string; handoff: boolean }) 
   return <main className={styles.studio}>
     <header><h1>Private Creator Studio</h1>{parcel && <p>{parcel.propertyName}</p>}</header>
     {error && <p role="alert">{error}</p>}
+    {needsHandoff && parcelUrl && <section>
+      {waitingForOwner && <p role="status">Finish the ownership check in the Multyverz window. You’ll return here to confirm the connection.</p>}
+      <button disabled={busy || waitingForOwner} onClick={openProperty}>Connect 84 Meadowbrook Dr</button>
+      {waitingForOwner && <button onClick={() => {
+        stopHandoff.current?.(); stopHandoff.current = null; setWaitingForOwner(false);
+      }}>Cancel</button>}
+    </section>}
     {connect ? <section><h2>Connect your property</h2><p>Link the parcel selected in Multyverz to your Forge account, {login}.</p>
       <button disabled={busy} onClick={() => void run(async () => {
         await request('connect', 'POST'); setConnect(false); await refresh();
@@ -151,7 +175,7 @@ export function Studio({ login, handoff }: { login: string; handoff: boolean }) 
       })}>Get private preview</button>}
       {preview && <a href={preview} target="_blank" rel="noopener noreferrer">Play on 84 Meadowbrook Dr</a>}
     </section>}
-    {!connect && <button disabled={busy} onClick={() => {
+    {!connect && !needsHandoff && <button disabled={busy} onClick={() => {
       if (!dirty || window.confirm('Discard your unsaved edit and reload the saved project?')) void run(refresh);
     }}>{dirty ? 'Discard edit and refresh' : 'Refresh project'}</button>}
   </main>;
