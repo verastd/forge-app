@@ -79,7 +79,9 @@ async def mcp_post(
     except (ValueError, RecursionError):
         return _rpc_error(400, "Parse error", code=mcp_server.PARSE_ERROR)
     session = mcp_server.Session(
-        registry=creator_mcp.scoped_registry(grant.scopes, registry),
+        registry=creator_mcp.scoped_registry(
+            grant.scopes, registry, job_scoped=config.job_id is not None
+        ),
         context=ToolContext(
             identity=grant.identity,
             db=db,

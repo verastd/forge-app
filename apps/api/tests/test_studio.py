@@ -892,7 +892,7 @@ def test_connector_budgets_corrections_and_receipts(client, connector_draft):
     seal = success(call("finalize_submission", request))
     assert success(call("finalize_submission", {**request, "idempotencyKey": "replay"})) == seal
     parent = status["submissionId"]
-    # Only the owner can start an update from a validated build.
+    # The correction tool is only for rejected submissions.
     data = studio.load(db, job_id)
     data["job"]["state"] = "preview_requested"
     studio.save(db, data)

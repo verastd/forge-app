@@ -13,7 +13,7 @@ from .oauth_helpers import (
 
 READ = "forge.creator.read"
 TASKS = "forge.tasks"
-TOOLS = {"creator_list_jobs", "creator_get_job_manifest"}
+TOOLS = {"creator_list_jobs", "creator_get_job_manifest", "creator_get_project_reference"}
 
 
 def tool_names(client, access):

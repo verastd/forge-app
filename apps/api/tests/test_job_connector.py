@@ -3,6 +3,8 @@
 import hashlib
 import hmac
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from fastapi.testclient import TestClient
 
@@ -135,6 +137,11 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
             studio_host, "call", lambda path, body: proof(body["operation"], ownerEpoch="new-owner")
         )
         assert call("get_submission_status", locator)["isError"]
+        refused_update = call(
+            "start_private_update", {**locator, "parentSubmissionId": status["submissionId"]}
+        )
+        assert refused_update["isError"]
+        assert "entitlement_revoked" in refused_update["content"][0]["text"]
         assert consent("approve", params).status_code == 403
     assert consent("grants", {}, "1072").json()["agents"] == []
     grant = consent("grants", {}).json()["agents"][0]["id"]
@@ -170,5 +177,46 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     reconnected = call("get_submission_status", locator)["structuredContent"]
     assert reconnected["signedReceipt"] == receipt
     assert reconnected["validation"]["status"] == "passed"
+    assert reconnected["placement"] == {"state": "unavailable"}
+    with monkeypatch.context() as host_status:
+        host_status.setattr(
+            studio_host, "release_state", lambda *_: {"state": "unplayed", "revision": 3}
+        )
+        status = call("get_submission_status", locator)["structuredContent"]
+        assert status["placement"] == {"state": "unplayed", "propertyRevision": 3}
     refused = call("submit_source_file", {**edit, "idempotencyKey": "after-reconnect"})
     assert refused["isError"] and "submission_sealed" in refused["content"][0]["text"]
+    assert_same_private_successor(call, locator, reconnected)
+
+
+def assert_same_private_successor(call, locator, parent):
+    request = {**locator, "parentSubmissionId": parent["submissionId"]}
+    wrong_job = call("start_private_update", {**request, "jobId": "c" * 32})
+    assert wrong_job["isError"] and "selected at consent" in wrong_job["content"][0]["text"]
+    stale = call("start_private_update", {**request, "parentSubmissionId": "c" * 32})
+    assert stale["isError"] and "stale_submission" in stale["content"][0]["text"]
+
+    ready = Barrier(2)
+
+    def start():
+        ready.wait(timeout=5)
+        return call("start_private_update", request)["structuredContent"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [pool.submit(start) for _ in range(2)]
+        child = first.result()
+        assert second.result() == child
+    assert child["submissionId"] != parent["submissionId"]
+    assert call("start_private_update", request)["structuredContent"] == child
+    current = call("get_submission_status", locator)["structuredContent"]
+    assert current["submissionId"] == child["submissionId"] and current["state"] == "drafting"
+    assert current["files"] == parent["files"] and "signedReceipt" not in current
+    rejected = call(
+        "start_private_update", {**locator, "parentSubmissionId": child["submissionId"]}
+    )
+    assert rejected["isError"] and "validated_parent_required" in rejected["content"][0]["text"]
+    archived = call("get_submission_status", {**locator, "submissionId": parent["submissionId"]})[
+        "structuredContent"
+    ]
+    assert not archived["current"] and archived["signedReceipt"] == parent["signedReceipt"]
+    assert archived["validation"] == parent["validation"]

@@ -423,28 +423,39 @@ def finalize(
 
 
 def revise(
-    db: StateDB, member: str, job_id: str, parent: str, *, correction_only: bool = False
+    db: StateDB,
+    member: str,
+    job_id: str,
+    parent: str,
+    *,
+    parent_kind: Literal["validated", "rejected"] | None = None,
 ) -> Doc:
     def apply(data: Doc) -> Doc:
         job = data["job"]
-        if correction_only:
-            if parent == data.get("parentSubmissionId"):
-                previous = db.query_one(
+        replay = parent == data.get("parentSubmissionId")
+        if not replay and job["currentSubmissionId"] != parent:
+            raise fail(409, "stale_submission")
+        if parent_kind:
+            previous = data
+            if replay:
+                row = db.query_one(
                     "SELECT content FROM studio_attempts WHERE job=? AND submission=?",
                     (job_id, parent),
                 )
-                if (
-                    not previous
-                    or unpack(job_id, previous["content"])["job"]["state"] != "validation_rejected"
-                ):
-                    raise fail(409, "owner_update_required")
-            elif job["state"] != "validation_rejected":
+                if not row:
+                    raise fail(409, "stale_submission")
+                previous = unpack(job_id, row["content"])
+            if parent_kind == "rejected" and previous["job"]["state"] != "validation_rejected":
                 raise fail(409, "owner_update_required")
-        if parent == data.get("parentSubmissionId"):
+            if parent_kind == "validated" and (
+                previous["job"]["state"] != "preview_requested"
+                or previous.get("validation", {}).get("status") != "passed"
+                or not previous.get("signedReceipt")
+            ):
+                raise fail(409, "validated_parent_required")
+        if replay:
             return {"submissionId": job["currentSubmissionId"]}
-        if job["state"] not in ("validation_rejected", "preview_requested") or (
-            job["currentSubmissionId"] != parent
-        ):
+        if job["state"] not in ("validation_rejected", "preview_requested"):
             raise fail(409, "stale_submission")
         db.execute(
             "INSERT INTO studio_attempts VALUES (?,?,?)", (job_id, parent, pack(job_id, data))
@@ -483,9 +494,14 @@ def playable(
     return {"previewUrl": url}
 
 
-def release_state(db: StateDB, member: str, job_id: str) -> Doc:
+def release_state(
+    db: StateDB, member: str, job_id: str, *, expected_submission: str | None = None
+) -> Doc:
     binding, until = authorized(db, member, job_id, "context")
     data = load(db, job_id)
+    current = data["job"]["currentSubmissionId"]
+    if expected_submission is not None and current != expected_submission:
+        raise fail(409, "stale_submission")
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
     answer = host.release_state(binding, data)
