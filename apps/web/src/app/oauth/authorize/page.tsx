@@ -145,6 +145,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
             {allowedActions(check.scopes).map((line) => (
               <li key={line}>{line}</li>
             ))}
+            {job && canSubmit && <li>Start a private update of this job from a version that passed validation</li>}
           </ul>
           <h2 className="section-title" id="consent-cannot">
             It can’t

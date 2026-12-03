@@ -80,7 +80,7 @@ export function CreatorSetup({ origin, job, submission, login, draft }: {
       : agents === null ? <p role="status">Checking Claude access…</p>
       : connected ? <>
         <a href={claudeChatUrl(job, submission, draft)} target="_blank" rel="noreferrer">Open in Claude</a>
-        <p>{draft ? 'Send the opening message, then describe your change.' : 'Send the opening message to review this submission in Claude.'}</p>
+        <p>{draft ? 'Send the opening message, then describe your change.' : 'Review this submission in Claude or ask for a private update.'}</p>
       </> : <>
         <a href={claudeConnectUrl(origin, job)} target="_blank" rel="noreferrer">Connect to Claude</a>
         <p>Approve access as <strong>{login}</strong>, then return here to open the project in Claude.</p>

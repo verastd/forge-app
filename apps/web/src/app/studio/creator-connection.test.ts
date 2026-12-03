@@ -46,7 +46,7 @@ describe('a Claude connection to the selected Studio job', () => {
       const message = link.searchParams.get('q')!;
       expect(message).toContain(job);
       expect(message).toContain(submission);
-      expect(message).toContain(editable ? 'still the current attempt' : 'Keep it read-only');
+      expect(message).toContain(editable ? 'still the current attempt' : 'If I ask for changes');
     }
   });
 });

@@ -54,7 +54,7 @@ for (const state of ['drafting', 'preview_requested'] as const) {
     const prompt = launch.searchParams.get('q');
     expect(prompt).toContain(job);
     expect(prompt).toContain(attempt);
-    expect(prompt).toContain(state === 'drafting' ? 'ask what I want to change' : 'Keep it read-only');
+    expect(prompt).toContain(state === 'drafting' ? 'ask what I want to change' : 'If I ask for changes');
   });
 }
 
