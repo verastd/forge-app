@@ -4,6 +4,8 @@
 
 The JSON Schema defines five wire documents. The synthetic fixture contains an example of each, one unchanged file, one replacement with Unicode and CRLF, one deletion, and detached signatures. [Wire schema](studio.schema.json) · [Interoperability vectors](vectors.json)
 
+For the deployed staging revision, owner release controls and private submission updates, see the [Meadowbrook integration guide](meadowbrook-integration.md#staging-baseline).
+
 | Document | Producer and lifetime | What the consumer can rely on |
 | --- | --- | --- |
 | `job` | Forge App on an explicit Studio create action. The project ID survives revisions. | The current attempt and state at `stateRevision`. A missing current submission or receipt means none is linked. An `awaiting_context` job may lack a manifest. Every execution-ready job has one. |

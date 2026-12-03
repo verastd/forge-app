@@ -1,5 +1,13 @@
 # Meadowbrook pilot integration
 
+## Staging baseline
+
+The Meadowbrook Studio web and API runtime at the December 3, 2026 staging handoff was `3ca8ae18e586434834bd31eb441869718650c7a0` on `codex/studio-handoff-recovery`. The owner confirmed the first private greeting played at 84 Meadowbrook Dr. Studio verified the existing artifact against the current owner binding at property revision `0`. The first live release still awaited the owner's choice in Multyverz.
+
+When integrating later Studio changes, carry forward the authenticated release-state read and the update flow together. Studio refreshes the host's state when the owner returns from the parcel. **Create an update** calls `POST /api/studio/jobs/{jobId}/revise` with the current submission ID as `parentSubmissionId`. It opens a new submission in the same job and preserves the previous attempt and receipt. Multyverz continues serving the active greeting until the owner changes it there.
+
+## Connect the parcel
+
 On the Multyverz parcel page, **Create with Forge** opens `GET /studio/handoff`. Studio redirects to `/studio` and completes sign-in. The signed-in member selects **Connect 84 Meadowbrook Dr**. Studio opens the parcel in a new window. If Vercel sign-in interrupts that window, finish signing in there, return to Studio, and select the parcel again.
 
 Multyverz verifies the owner and current ownership period. The two windows check each other's configured HTTPS origin, the initiating window and a fresh per-attempt nonce. Multyverz issues a one-time code after those checks and returns it directly to the Studio window. Studio sends the code in a same-origin JSON `POST /studio/handoff` and stores it in a short-lived HttpOnly cookie. The URL contains only the parcel and launch mode. When the member chooses **Connect this property**, the Forge server redeems the code and binds the verified host subject to that Forge account.
