@@ -29,3 +29,11 @@ The host issues a 90-second code from `POST /api/parcels/7247028/forge-handoff`.
 Studio accepts file edits at `PUT /api/studio/jobs/{jobId}/file`, seals the materialized inventory at `POST /api/studio/jobs/{jobId}/finalize`, and dispatches the committed delivery to `POST /v1/validate` on the worker. A validation outage leaves the submission queued for retry. An authenticated owner can revise a rejected attempt at `POST /api/studio/jobs/{jobId}/revise`. The next receipt links the rejected parent.
 
 Once validation passes, `POST /api/studio/jobs/{jobId}/preview` sends the signed result to `POST /api/forge/studio/preview` on the host. Studio checks the job, submission, property, owner period, subject, artifact digest, link origin and expiry in the response. The host authenticates the browser again when it serves the playable candidate.
+
+## Make a greeting live at 84 Meadowbrook Dr
+
+Open the existing project in Studio and choose **Try this greeting at 84 Meadowbrook Dr**. The Multyverz preview records that the verified build loaded. The property owner can then choose **Approve this greeting**, followed by **Make live at 84 Meadowbrook Dr**. Admitted staging visitors opening the address directly or from the map see the active greeting.
+
+**Create an update** starts a new editable submission from the current source. The live greeting stays available while the owner edits and previews the update. After a second build goes live, open the address, choose **Review previous greeting** and then **Restore previous greeting** to return visitors to the earlier build. The first release also offers removal when the address has no previous greeting.
+
+Studio reads the current submission's state through `GET /api/studio/jobs/{jobId}/release-state`. Its server uses the dedicated callback at `POST /api/forge/studio/release-state` and verifies the artifact, ownership period, job and submission in the reply. Only the signed-in property owner can approve, activate or restore a greeting through the owner host. The operator enables the release routes with `MVZ_FORGE_STAGING_RELEASES=1` on both isolated Multyverz deployments.
