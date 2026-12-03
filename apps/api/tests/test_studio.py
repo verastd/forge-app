@@ -3,16 +3,27 @@
 import base64
 import json
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from forge_api.services import studio
 from forge_api.services import studio_host as host
 from forge_api.services import studio_validation as validator
+from forge_api.services.errors import ApiError
 from forge_api.services.state import get_state_db, reset_state_db
-from forge_api.services.studio_contract import canonical, doc_hash, fail, inventory
+from forge_api.services.studio_contract import (
+    DraftState,
+    canonical,
+    digest,
+    doc_hash,
+    fail,
+    inventory,
+)
 
 from .oauth_helpers import (
     approve,
@@ -257,7 +268,6 @@ def test_file_retry_and_revision_after_rejection(client, setup):
 
 
 def test_preview_binding_and_expiry(monkeypatch):
-    from forge_api.services.errors import ApiError
 
     host_origin = "https://parcel.example"
     monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", host_origin)
@@ -300,7 +310,6 @@ def test_preview_binding_and_expiry(monkeypatch):
     ],
 )
 def test_malformed_or_expired_authority_fails_closed(patch):
-    from forge_api.services.errors import ApiError
 
     with pytest.raises(ApiError) as failure:
         host.decision(proof(**patch), "context")
@@ -308,7 +317,6 @@ def test_malformed_or_expired_authority_fails_closed(patch):
 
 
 def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatch):
-    from forge_api.services.errors import ApiError
 
     owner, _ = setup
     route = job(client, owner)
@@ -400,8 +408,6 @@ def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatc
 def test_private_host_transport(monkeypatch):
     import httpx
 
-    from forge_api.services.errors import ApiError
-
     monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", "https://parcel.example")
     monkeypatch.setenv("FORGE_STUDIO_HOST_TOKEN", "a" * 48)
 
@@ -464,3 +470,292 @@ def test_connector_reads_only_current_owners_job_manifest(client, setup, monkeyp
     monkeypatch.setattr(host, "call", revoked)
     assert call(own_token, "creator_get_job_manifest", args)["isError"] is True
     assert call(own_token, "creator_list_jobs")["isError"] is True
+
+
+@pytest.fixture
+def connector_draft(client, setup, monkeypatch):
+    owner, other = setup
+    use_connector(monkeypatch, creator_studio=True)
+    monkeypatch.setenv("FORGE_STUDIO_CONNECTOR_SUBMIT", "1")
+    route = job(client, owner)
+    job_id = route.split("/")[-1]
+    registration = register(client, scope="forge.creator.submit")
+
+    def token(headers):
+        key = new_pkce()
+        params = authorize_params(registration, key, scope="forge.creator.submit")
+        return exchange(client, registration, approve(client, params, headers), key).json()[
+            "access_token"
+        ]
+
+    owner_token, other_token = token(owner), token(other)
+
+    def call(tool, args, *, other_account=False):
+        access = other_token if other_account else owner_token
+        return rpc(
+            client, access, "tools/call", {"name": "creator_" + tool, "arguments": args}
+        ).json()["result"]
+
+    return owner, route, job_id, call
+
+
+def success(result):
+    assert result["isError"] is False, result["content"]
+    return result["structuredContent"]
+
+
+def error(result, expected):
+    assert result["isError"] is True and "structuredContent" not in result
+    assert expected in result["content"][0]["text"]
+
+
+def observed(status):
+    return {key: status[key] for key in DraftState.model_fields}
+
+
+def test_connector_read_edit_seal_and_property_transfer(
+    client, connector_draft, monkeypatch, caplog
+):
+    owner, route, job_id, call = connector_draft
+    locator = {"jobId": job_id}
+    status = success(call("get_submission_status", locator))
+    raw = client.get(route, headers=owner).json()
+    path = "src/main.js"
+    file = next(item for item in status["files"] if item["path"] == path)
+    read = {**observed(status), "path": path, "expectedDigest": file["digest"]}
+    assert raw["source"][path] not in str(status)
+    assert "Display a parcel greeting." not in str(status)
+    original = success(call("read_source_file", read))
+    assert original["text"] == raw["source"][path] and original["nextOffsetBytes"] is None
+    new_text = "export const privateLabel = 'Parcel 🏠';\r\n"
+    edit = {**read, "text": new_text, "idempotencyKey": "test-edit"}
+    seal = {**observed(status), "idempotencyKey": "test-finalize"}
+    for tool, args in (
+        ("get_submission_status", locator),
+        ("read_source_file", read),
+        ("submit_source_file", edit),
+        ("finalize_submission", seal),
+    ):
+        error(call(tool, args, other_account=True), "(404)")
+    result = success(call("submit_source_file", edit))
+    assert result["bytes"] == len(new_text.encode()) and result["digest"] == digest(
+        new_text.encode()
+    )
+    assert success(call("submit_source_file", edit)) == result
+    error(call("submit_source_file", {**edit, "text": new_text + "!"}), "idempotency_conflict")
+    error(call("read_source_file", read), "stale_submission")
+    error(call("finalize_submission", seal), "stale_submission")
+    updated = success(call("get_submission_status", locator))
+    assert (
+        result["draftRevision"]
+        == updated["expectedDraftRevision"]
+        == status["expectedDraftRevision"] + 1
+    )
+    assert updated["expectedInventoryDigest"] == result["inventoryDigest"]
+    current_read = {**observed(updated), "path": path, "expectedDigest": result["digest"]}
+    assert success(call("read_source_file", current_read))["text"] == new_text
+    updated_seal = {**observed(updated), "idempotencyKey": "test-finalize"}
+    envelope = success(call("finalize_submission", updated_seal))
+    receipt = envelope["receipt"]
+    assert receipt["channel"] == "mcp" and receipt["submittedBy"] == raw["job"]["createdBy"]
+    assert receipt["submission"]["inventoryDigest"] == updated["expectedInventoryDigest"]
+    pub = Ed25519PrivateKey.from_private_bytes(
+        base64.b64decode(os.environ["FORGE_STUDIO_SIGNING_KEY"])
+    ).public_key()
+    pub.verify(base64.urlsafe_b64decode(envelope["signature"] + "=="), canonical(receipt))
+    for key in ("test-finalize", "new-finalize-key"):
+        assert (
+            success(call("finalize_submission", {**updated_seal, "idempotencyKey": key}))
+            == envelope
+        )
+    assert success(call("submit_source_file", edit)) == result  # late replay after seal
+    error(call("submit_source_file", {**edit, "idempotencyKey": "late-edit"}), "submission_sealed")
+    assert success(call("get_submission_status", locator))["signedReceipt"] == envelope
+    assert client.get(route, headers=owner).json()["signedReceipt"] == envelope
+    assert len(get_state_db().query_all("SELECT submission FROM studio_outbox")) == 1
+    monkeypatch.setattr(
+        host, "call", lambda p, b: proof(b["operation"], ownerEpoch="after-transfer")
+    )
+    for tool, args in (
+        ("get_submission_status", locator),
+        ("read_source_file", current_read),
+        ("submit_source_file", edit),
+        ("finalize_submission", updated_seal),
+    ):
+        error(call(tool, args), "entitlement_revoked")
+    assert "privateLabel" not in caplog.text and raw["source"][path] not in caplog.text
+
+
+def test_connector_document_guards_and_exact_utf8_pages(connector_draft):
+    _, _, job_id, call = connector_draft
+    locator = {"jobId": job_id}
+    status = success(call("get_submission_status", locator))
+    guard = observed(status)
+    file = {"path": "src/example.js", "expectedDigest": None}
+    # UTF-8 boundaries cross 32 KiB while the complete replacement fits in 48 KiB.
+    text = "a" * 32767 + "🏠" + "z" * (49152 - 32771)
+    write = {**guard, **file, "text": text, "idempotencyKey": "multibyte"}
+    bad = {
+        "submissionId": "another",
+        "manifestDigest": digest(b"manifest"),
+        "expectedBaseRevisionId": "wrong-base",
+        "expectedDraftRevision": 200,
+        "expectedInventoryDigest": digest(b"inventory"),
+    }
+    for field, value in bad.items():
+        error(call("submit_source_file", {**write, field: value}), "stale_submission")
+    error(call("submit_source_file", {**write, "text": "🏠" * 12289}), "source_limit")
+    error(call("submit_source_file", {**write, "expectedDigest": digest(b"wrong")}), "stale_file")
+    error(call("submit_source_file", {**write, "text": "x\x00y"}), "invalid_text")
+    error(call("submit_source_file", {**write, "path": "../invalid.js"}), "invalid_path")
+    assert success(call("get_submission_status", locator)) == status
+    result = success(call("submit_source_file", write))
+    assert result["bytes"] == 49152
+    status = success(call("get_submission_status", locator))
+    read = {**observed(status), "path": file["path"], "expectedDigest": result["digest"]}
+    error(call("read_source_file", {**read, "expectedDigest": digest(b"wrong")}), "stale_file")
+    error(call("read_source_file", {**read, "offsetBytes": 32768}), "invalid_offset")
+    first = success(call("read_source_file", read))
+    assert first["nextOffsetBytes"] == len(first["text"].encode()) == 32767
+    second = success(call("read_source_file", {**read, "offsetBytes": first["nextOffsetBytes"]}))
+    assert second["nextOffsetBytes"] is None and second["totalBytes"] == 49152
+    assert first["text"] + second["text"] == text
+    db = get_state_db()
+    assert db.query_one("SELECT COUNT(*) AS n FROM studio_connector_usage")["n"] == 1
+
+
+def test_concurrent_connector_writes_serialize_one_revision(connector_draft):
+    _, _, job_id, call = connector_draft
+    status = success(call("get_submission_status", {"jobId": job_id}))
+
+    def submit(index):
+        return call(
+            "submit_source_file",
+            {
+                **observed(status),
+                "path": f"src/file{index}.js",
+                "expectedDigest": None,
+                "text": "1",
+                "idempotencyKey": f"parallel-{index}",
+            },
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(submit, range(2)))
+    assert sum(not result["isError"] for result in replies) == 1
+    error(next(result for result in replies if result["isError"]), "stale_submission")
+    after = success(call("get_submission_status", {"jobId": job_id}))
+    assert after["expectedDraftRevision"] == status["expectedDraftRevision"] + 1
+
+
+def test_connector_budgets_corrections_and_receipts(client, connector_draft):
+    owner, route, job_id, call = connector_draft
+    db = get_state_db()
+    actor = client.get(route, headers=owner).json()["job"]["createdBy"]
+    now = int(time.time())
+    for action, n in (("edit", 29), ("finalize", 9)):
+        for _ in range(n):
+            db.execute("INSERT INTO studio_connector_usage VALUES (?,?,?)", (actor, action, now))
+    locator = {"jobId": job_id}
+    status = success(call("get_submission_status", locator))
+    edit = {
+        **observed(status),
+        "path": "src/new.js",
+        "text": "hello",
+        "expectedDigest": None,
+        "idempotencyKey": "first",
+    }
+    edited = success(call("submit_source_file", edit))
+    assert success(call("submit_source_file", edit)) == edited
+    status = success(call("get_submission_status", locator))
+    error(
+        call(
+            "submit_source_file",
+            {
+                **edit,
+                **observed(status),
+                "expectedDigest": edited["digest"],
+                "idempotencyKey": "over-budget",
+            },
+        ),
+        "Retry after",
+    )
+    request = {**observed(status), "idempotencyKey": "seal-first"}
+    seal = success(call("finalize_submission", request))
+    assert success(call("finalize_submission", {**request, "idempotencyKey": "replay"})) == seal
+    parent = status["submissionId"]
+    # Equivalent to a stored, signed worker rejection verified by the delivery service.
+    data = studio.load(db, job_id)
+    data["job"]["state"] = "validation_rejected"
+    data["validation"] = {"status": "rejected", "diagnostics": [{"message": "Use a greeting."}]}
+    data["validationEnvelope"] = {"fixture": True}
+    studio.save(db, data)
+    assert success(call("get_submission_status", locator))["validation"] == data["validation"]
+    correction = {**locator, "rejectedSubmissionId": parent}
+    child = success(call("begin_submission", correction))
+    assert (
+        child["submissionId"] != parent and success(call("begin_submission", correction)) == child
+    )
+    status = success(call("get_submission_status", locator))
+    complete = {**observed(status), "idempotencyKey": "seal-second"}
+    error(call("finalize_submission", complete), "creator_rate_limited")
+    assert success(call("finalize_submission", request)) == seal
+    db.execute(
+        "UPDATE studio_connector_usage SET used_at=? WHERE action='finalize'", (now - 86401,)
+    )
+    final = success(call("finalize_submission", complete))
+    assert final["receipt"]["parentSubmissionId"] == parent and final["receipt"]["channel"] == "mcp"
+    assert len(db.query_all("SELECT submission FROM studio_outbox")) == 2
+
+
+def test_signed_inventory_limits_apply_below_pilot_ceilings():
+    files = {"src/a.js": "é", "src/b.js": "x"}
+    assert (
+        len(inventory(files, {"maxFiles": 2, "maxFileBytes": 2, "maxSubmissionBytes": 3})["files"])
+        == 2
+    )
+    for limits in ({"maxFiles": 1}, {"maxFileBytes": 1}, {"maxSubmissionBytes": 2}):
+        with pytest.raises(ApiError) as err:
+            inventory(files, limits)
+        assert err.value.status_code == 413 and err.value.payload["error"] == "source_limit"
+
+
+def test_connector_deletion_requires_observed_file_and_cannot_seal_missing_deliverable(
+    connector_draft,
+):
+    _, _, job_id, call = connector_draft
+    locator = {"jobId": job_id}
+    status = success(call("get_submission_status", locator))
+    path = "src/main.js"
+    file = next(f for f in status["files"] if f["path"] == path)
+    delete = {
+        **observed(status),
+        "path": path,
+        "expectedDigest": file["digest"],
+        "text": None,
+        "idempotencyKey": "remove-first",
+    }
+    error(call("submit_source_file", {**delete, "expectedDigest": None}), "stale_file")
+    removed = success(call("submit_source_file", delete))
+    assert removed["deleted"] is True and removed["path"] == path
+    assert success(call("submit_source_file", delete)) == removed
+    status = success(call("get_submission_status", locator))
+    assert all(f["path"] != path for f in status["files"])
+    error(
+        call("finalize_submission", {**observed(status), "idempotencyKey": "required"}),
+        "missing_deliverables",
+    )
+    assert get_state_db().query_one("SELECT COUNT(*) AS n FROM studio_outbox")["n"] == 0
+    restored = success(
+        call(
+            "submit_source_file",
+            {
+                **observed(status),
+                "path": path,
+                "expectedDigest": None,
+                "text": "a replacement",
+                "idempotencyKey": "restore",
+            },
+        )
+    )
+    assert restored["deleted"] is False

@@ -4,12 +4,16 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from typing import Literal
 
 from forge_api.services import studio_host as host
+from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB, register_schema
 from forge_api.services.studio_contract import (
     Doc,
+    DraftState,
     Finalize,
+    check_draft,
     check_edit,
     digest,
     doc_hash,
@@ -21,6 +25,7 @@ from forge_api.services.studio_contract import (
     start_job,
     starter_for,
     unpack,
+    validate_path,
 )
 
 register_schema(
@@ -47,6 +52,40 @@ register_schema(
         PRIMARY KEY(member,request_key))""",
     ],
 )
+
+
+register_schema(
+    "studio_connector_limits_v1",
+    [
+        """CREATE TABLE IF NOT EXISTS studio_connector_usage (
+            member TEXT NOT NULL, action TEXT NOT NULL, used_at INTEGER NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS studio_usage_by_member "
+        "ON studio_connector_usage(member,action,used_at)",
+        "CREATE INDEX IF NOT EXISTS studio_usage_expiry ON studio_connector_usage(action,used_at)",
+    ],
+)
+
+
+def count_connector_use(db: StateDB, member: str, action: Literal["edit", "finalize"]) -> None:
+    """Called inside the Studio write transaction, after replay checks."""
+    limit, seconds = (30, 60) if action == "edit" else (10, 86400)
+    now = int(time.time())
+    db.execute(
+        "DELETE FROM studio_connector_usage WHERE action=? AND used_at<=?", (action, now - seconds)
+    )
+    row = db.query_one(
+        "SELECT COUNT(*) AS n, MIN(used_at) AS oldest FROM studio_connector_usage "
+        "WHERE member=? AND action=?",
+        (member, action),
+    )
+    if row and row["n"] >= limit:
+        retry = max(1, row["oldest"] + seconds - now)
+        raise ApiError(
+            429,
+            {"error": "creator_rate_limited", "retryAfter": retry},
+            headers={"Cache-Control": "no-store", "Retry-After": str(retry)},
+        )
+    db.execute("INSERT INTO studio_connector_usage VALUES (?,?,?)", (member, action, now))
 
 
 def connect(db: StateDB, member: str, code: str) -> None:
@@ -160,7 +199,7 @@ def read(db: StateDB, member: str, job_id: str) -> Doc:
     with db.transaction():
         fence(db, member, binding, until)
         data = load(db, job_id)
-    inv = inventory(data["source"])
+    inv = inventory(data["source"], data["signedManifest"]["manifest"]["limits"])
     return {
         **{
             k: data[k]
@@ -190,6 +229,68 @@ def change(
         return result
 
 
+def submission_status(db: StateDB, member: str, job_id: str) -> Doc:
+    """Edit coordinates for a known, owner-bound job. Excludes source and brief."""
+
+    def describe(data: Doc) -> Doc:
+        job = data["job"]
+        inv = inventory(data["source"], data["signedManifest"]["manifest"]["limits"])
+        result = {
+            "jobId": job_id,
+            "submissionId": job["currentSubmissionId"],
+            "manifestDigest": job["manifestDigest"],
+            "expectedBaseRevisionId": data["signedManifest"]["manifest"]["base"]["revisionId"],
+            "expectedDraftRevision": data["draftRevision"],
+            "expectedInventoryDigest": doc_hash(inv),
+            "state": job["state"],
+            "files": inv["files"],
+        }
+        if "signedReceipt" in data:
+            result["signedReceipt"] = data["signedReceipt"]
+        if "validation" in data:
+            result["validation"] = data["validation"]
+        return result
+
+    return change(db, member, job_id, "draft", describe)
+
+
+def read_source_file(
+    db: StateDB, member: str, guard: DraftState, path: str, prior: str, offset: int
+) -> Doc:
+    """Return one UTF-8 page from the exact source version the owner selected."""
+
+    def read_page(data: Doc) -> Doc:
+        source = data["source"]
+        inv = inventory(source, data["signedManifest"]["manifest"]["limits"])
+        check_draft(data, guard, inv)
+        validate_path(path)
+        if path not in source:
+            raise fail(404, "file_not_found")
+        raw = source[path].encode("utf-8")
+        actual = digest(raw)
+        if actual != prior:
+            raise fail(409, "stale_file")
+        if not 0 <= offset <= len(raw) or (offset < len(raw) and raw[offset] & 0xC0 == 0x80):
+            raise fail(422, "invalid_offset")
+        limit = min(32768, data["signedManifest"]["manifest"]["limits"]["maxReadBytes"])
+        end = min(offset + limit, len(raw))
+        # Resume at the first byte of a full Unicode code point.
+        while offset < end < len(raw) and raw[end] & 0xC0 == 0x80:
+            end -= 1
+        if end == offset and offset < len(raw):
+            raise fail(413, "read_limit")
+        return {
+            "path": path,
+            "digest": actual,
+            "totalBytes": len(raw),
+            "offsetBytes": offset,
+            "nextOffsetBytes": end if end < len(raw) else None,
+            "text": raw[offset:end].decode("utf-8"),
+        }
+
+    return change(db, member, guard.jobId, "draft", read_page)
+
+
 def write_file(
     db: StateDB,
     member: str,
@@ -198,9 +299,14 @@ def write_file(
     text: str | None,
     prior: str | None,
     key: str | None = None,
+    *,
+    guard: DraftState | None = None,
 ) -> Doc:
     def apply(data: Doc) -> Doc:
-        fingerprint = doc_hash([job_id, path, text, prior])
+        edit: list[object] = [job_id, path, text, prior]
+        if guard is not None:
+            edit.append(guard.model_dump())
+        fingerprint = doc_hash(edit)
         if key:
             row = db.query_one(
                 "SELECT digest,result FROM studio_edits WHERE member=? AND request_key=?",
@@ -214,6 +320,11 @@ def write_file(
         if data["job"]["state"] != "drafting":
             raise fail(409, "submission_sealed")
         source = data["source"]
+        if guard is not None:
+            check_draft(
+                data, guard, inventory(source, data["signedManifest"]["manifest"]["limits"])
+            )
+            count_connector_use(db, member, "edit")
         check_edit(path, data["signedManifest"]["manifest"]["filePolicy"], source)
         old = digest(source[path].encode()) if path in source else None
         if old != prior:
@@ -224,10 +335,15 @@ def write_file(
             del source[path]
         else:
             source[path] = text
-        inv = inventory(source)
+        inv = inventory(source, data["signedManifest"]["manifest"]["limits"])
         data["draftRevision"] += 1
         save(db, data)
         result = {"draftRevision": data["draftRevision"], "inventoryDigest": doc_hash(inv)}
+        if guard is not None:
+            result.update(path=path, deleted=text is None)
+            if text is not None:
+                encoded = text.encode("utf-8")
+                result.update(digest=digest(encoded), bytes=len(encoded))
         if key:
             db.execute(
                 "INSERT INTO studio_edits VALUES (?,?,?,?)",
@@ -238,7 +354,14 @@ def write_file(
     return change(db, member, job_id, "draft", apply)
 
 
-def finalize(db: StateDB, member: str, job_id: str, request: Finalize) -> Doc:
+def finalize(
+    db: StateDB,
+    member: str,
+    job_id: str,
+    request: Finalize,
+    *,
+    channel: Literal["studio", "mcp"] = "studio",
+) -> Doc:
     def apply(data: Doc) -> Doc:
         request_hash = doc_hash(request.model_dump())
         prior = db.query_one(
@@ -266,7 +389,11 @@ def finalize(db: StateDB, member: str, job_id: str, request: Finalize) -> Doc:
             if data["finalize"] != spec:
                 raise fail(409, "stale_submission")
         else:
-            receipt = seal(data, request, member)
+            if data["job"]["state"] != "drafting":
+                raise fail(409, "submission_sealed")
+            if channel == "mcp":
+                count_connector_use(db, member, "finalize")
+            receipt = seal(data, request, member, channel)
             data["signedReceipt"], data["finalize"] = receipt, spec
             data["job"].update(state="submitted", latestReceiptId=receipt["receipt"]["receiptId"])
             db.execute(
@@ -287,7 +414,7 @@ def finalize(db: StateDB, member: str, job_id: str, request: Finalize) -> Doc:
 def revise(db: StateDB, member: str, job_id: str, parent: str) -> Doc:
     def apply(data: Doc) -> Doc:
         job = data["job"]
-        if parent == data.get("parentSubmissionId") and job["state"] == "drafting":
+        if parent == data.get("parentSubmissionId"):
             return {"submissionId": job["currentSubmissionId"]}
         if job["state"] != "validation_rejected" or job["currentSubmissionId"] != parent:
             raise fail(409, "stale_submission")

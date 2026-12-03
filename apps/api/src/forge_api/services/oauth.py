@@ -107,6 +107,8 @@ HOSTED_CLIENT_ORIGINS: Final = frozenset(
 
 SCOPE: Final = "forge.tasks"
 CREATOR_READ: Final = "forge.creator.read"
+CREATOR_SUBMIT: Final = "forge.creator.submit"
+CREATOR_SCOPES: Final = (CREATOR_READ, CREATOR_SUBMIT)
 CREATOR_CLIENT_VERSION: Final = "fc2"
 CREATOR_ACCESS_PREFIX: Final = "forge_cr_at_"
 RESOURCE_PATH: Final = "/mcp"
@@ -362,7 +364,11 @@ def _warn_once(message: str) -> None:
 
 
 def supported_scopes() -> tuple[str, ...]:
-    return (SCOPE, CREATOR_READ) if flags_service.is_enabled("creator_studio") else (SCOPE,)
+    if not flags_service.is_enabled("creator_studio"):
+        return (SCOPE,)
+    if os.environ.get("FORGE_STUDIO_CONNECTOR_SUBMIT") == "1":
+        return (SCOPE, *CREATOR_SCOPES)
+    return (SCOPE, CREATOR_READ)
 
 
 def scope_words(value: str) -> frozenset[str]:
@@ -370,7 +376,7 @@ def scope_words(value: str) -> frozenset[str]:
 
 
 def canonical_scope(scopes: frozenset[str]) -> str:
-    return " ".join(scope for scope in (SCOPE, CREATOR_READ) if scope in scopes)
+    return " ".join(scope for scope in (SCOPE, *CREATOR_SCOPES) if scope in scopes)
 
 
 def protected_resource_metadata(config: ConnectorConfig) -> dict[str, Any]:
@@ -680,7 +686,7 @@ def issue_client_id(
         "x": _b64(secrets.token_bytes(9)),
     }
     version = CLIENT_ID_VERSION
-    if CREATOR_READ in scopes:
+    if set(scopes).intersection(CREATOR_SCOPES):
         # Task-only deployments must reject creator-capable codes and refresh tokens.
         version = CREATOR_CLIENT_VERSION
         payload["s"] = list(scopes)
@@ -727,9 +733,11 @@ def parse_client_id(config: ConnectorConfig, client_id: str) -> Client | None:
     scopes: tuple[str, ...] = (SCOPE,)
     if version == CREATOR_CLIENT_VERSION:
         granted = payload.get("s")
-        if not isinstance(granted, list) or granted not in ([CREATOR_READ], [SCOPE, CREATOR_READ]):
+        if not isinstance(granted, list) or not all(isinstance(word, str) for word in granted):
             return None
-        scopes = tuple(granted)
+        scopes = tuple(scope for scope in (SCOPE, *CREATOR_SCOPES) if scope in granted)
+        if not set(scopes).intersection(CREATOR_SCOPES) or list(scopes) != granted:
+            return None
     return Client(
         scopes=scopes,
         client_id=client_id,
@@ -812,7 +820,7 @@ def register_client(config: ConnectorConfig, body: bytes, *, now: int) -> dict[s
         scopes = (SCOPE,)
     elif not isinstance(requested, str):
         raise _metadata_error("scope must be a space-separated string.")
-    elif CREATOR_READ in scope_words(requested):
+    elif scope_words(requested).intersection(CREATOR_SCOPES):
         words = scope_words(requested)
         if not words.issubset(available):
             raise _metadata_error("A requested creator scope is unavailable.")
@@ -1292,7 +1300,11 @@ def _issue_tokens(
     db: StateDB, grant_id: str, resource: str, scope: str, now: int
 ) -> dict[str, Any]:
     # A rolled-back task-only server must never accept a creator bearer as a task bearer.
-    prefix = CREATOR_ACCESS_PREFIX if CREATOR_READ in scope_words(scope) else ACCESS_TOKEN_PREFIX
+    prefix = (
+        CREATOR_ACCESS_PREFIX
+        if scope_words(scope).intersection(CREATOR_SCOPES)
+        else ACCESS_TOKEN_PREFIX
+    )
     access = prefix + secrets.token_urlsafe(32)
     refresh = REFRESH_TOKEN_PREFIX + secrets.token_urlsafe(32)
     for value, kind, ttl in ((access, "access", ACCESS_TTL), (refresh, "refresh", REFRESH_TTL)):
@@ -1448,7 +1460,7 @@ def verify_access_token(
         raise InvalidToken("access token issued for another resource")
     scopes = scope_words(str(row["scope"]))
     if not scopes.issubset(supported_scopes()) or (
-        token.startswith(CREATOR_ACCESS_PREFIX) != (CREATOR_READ in scopes)
+        token.startswith(CREATOR_ACCESS_PREFIX) != bool(scopes.intersection(CREATOR_SCOPES))
     ):
         raise InvalidToken("grant scope is unavailable")
     last_used = row["last_used_at"]
