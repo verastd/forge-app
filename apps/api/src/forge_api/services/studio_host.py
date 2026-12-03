@@ -11,6 +11,11 @@ import httpx
 from forge_api.services.studio_contract import Doc, fail
 
 LOT = "7247028"
+STAGING_BROWSER_ORIGIN = "https://multyverz-meadowbrook-staging.vercel.app"
+STAGING_CALLBACK_ORIGIN = "https://multyverz-meadowbrook-callbacks-staging.vercel.app"
+STUDIO_CALLBACK_PATHS = frozenset(
+    {"/api/forge/studio/redeem", "/api/forge/studio/recheck", "/api/forge/studio/preview"}
+)
 
 
 def origin(name: str) -> str:
@@ -32,15 +37,18 @@ def origin(name: str) -> str:
     return value
 
 
-def post_json(url: str, key_env: str, body: Doc) -> Doc:
+def post_json(url: str, key_env: str, body: Doc, *, edge_token: str | None = None) -> Doc:
     key = os.environ.get(key_env, "")
     if len(key) < 32:
         raise fail(503, "integration_unavailable")
+    headers = {"Authorization": "Bearer " + key}
+    if edge_token is not None:
+        headers["x-vercel-protection-bypass"] = edge_token
     try:
         response = httpx.post(
             url,
             json=body,
-            headers={"Authorization": "Bearer " + key},
+            headers=headers,
             follow_redirects=False,
             timeout=12,
             trust_env=False,
@@ -57,7 +65,24 @@ def post_json(url: str, key_env: str, body: Doc) -> Doc:
 
 
 def call(path: str, body: Doc) -> Doc:
-    return post_json(origin("FORGE_STUDIO_HOST_ORIGIN") + path, "FORGE_STUDIO_HOST_TOKEN", body)
+    if path not in STUDIO_CALLBACK_PATHS:
+        raise fail(503, "integration_unavailable")
+    browser = origin("FORGE_STUDIO_HOST_ORIGIN")
+    callback_configured = (
+        "FORGE_STUDIO_CALLBACK_ORIGIN" in os.environ
+        or "FORGE_STUDIO_CALLBACK_EDGE_TOKEN" in os.environ
+    )
+    if browser == STAGING_BROWSER_ORIGIN or callback_configured:
+        callback = origin("FORGE_STUDIO_CALLBACK_ORIGIN")
+        edge = os.environ.get("FORGE_STUDIO_CALLBACK_EDGE_TOKEN", "")
+        if (
+            browser != STAGING_BROWSER_ORIGIN
+            or callback != STAGING_CALLBACK_ORIGIN
+            or not edge.strip()
+        ):
+            raise fail(503, "integration_unavailable")
+        return post_json(callback + path, "FORGE_STUDIO_HOST_TOKEN", body, edge_token=edge)
+    return post_json(browser + path, "FORGE_STUDIO_HOST_TOKEN", body)
 
 
 def parse_time(value: object) -> float:

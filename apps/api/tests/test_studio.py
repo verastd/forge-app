@@ -251,6 +251,7 @@ def test_preview_binding_and_expiry(monkeypatch):
 
     host_origin = "https://parcel.example"
     monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", host_origin)
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_ORIGIN", host.STAGING_CALLBACK_ORIGIN)
     binding = proof("preview")
     data = {
         "job": {"jobId": "job", "currentSubmissionId": "submission"},
@@ -271,6 +272,7 @@ def test_preview_binding_and_expiry(monkeypatch):
         {"propertyRef": "other"},
         {"artifactDigest": "other"},
         {"previewUrl": "https://elsewhere.example/"},
+        {"previewUrl": answer["previewUrl"].replace(host_origin, host.STAGING_CALLBACK_ORIGIN)},
         {"expiresAt": "2020-01-01T00:00:00Z"},
     ):
         monkeypatch.setattr(host, "call", lambda *args, patch=change: {**answer, **patch})
@@ -411,3 +413,74 @@ def test_private_host_transport(monkeypatch):
         with pytest.raises(ApiError) as error:
             host.redeem(CODE)
         assert error.value.status_code == expected
+
+
+def test_dedicated_callback_credentials_and_destinations(monkeypatch):
+    import httpx
+
+    from forge_api.services.errors import ApiError
+
+    browser = "https://multyverz-meadowbrook-staging.vercel.app"
+    edge_token = "test-callback-edge"
+    service_token = "s" * 48
+    monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", browser)
+    monkeypatch.setenv("FORGE_STUDIO_HOST_TOKEN", service_token)
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_ORIGIN", host.STAGING_CALLBACK_ORIGIN)
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_EDGE_TOKEN", edge_token)
+    seen = []
+
+    def post(url, **kwargs):
+        seen.append(url)
+        assert kwargs["headers"] == {
+            "Authorization": "Bearer " + service_token,
+            "x-vercel-protection-bypass": edge_token,
+        }
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+        return httpx.Response(
+            307, headers={"Location": browser}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(host.httpx, "post", post)
+    for path in sorted(host.STUDIO_CALLBACK_PATHS):
+        with pytest.raises(ApiError, match="integration_unavailable"):
+            host.call(path, {})
+    assert seen == [
+        host.STAGING_CALLBACK_ORIGIN + path for path in sorted(host.STUDIO_CALLBACK_PATHS)
+    ]
+    seen.clear()
+    with pytest.raises(ApiError):
+        host.call("/api/forge/validator/authority", {})
+    for wrong in (
+        browser,
+        "https://multyverz-meadowbrook-callbacks.vercel.app",
+        host.STAGING_CALLBACK_ORIGIN + ".example",
+        "",
+    ):
+        monkeypatch.setenv("FORGE_STUDIO_CALLBACK_ORIGIN", wrong)
+        with pytest.raises(ApiError):
+            host.redeem(CODE)
+    monkeypatch.delenv("FORGE_STUDIO_CALLBACK_ORIGIN")
+    with pytest.raises(ApiError):
+        host.redeem(CODE)
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_ORIGIN", host.STAGING_CALLBACK_ORIGIN)
+    monkeypatch.delenv("FORGE_STUDIO_CALLBACK_EDGE_TOKEN")
+    with pytest.raises(ApiError):
+        host.redeem(CODE)
+    monkeypatch.delenv("FORGE_STUDIO_CALLBACK_ORIGIN")
+    with pytest.raises(ApiError):
+        host.redeem(CODE)
+    assert seen == []
+
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_ORIGIN", host.STAGING_CALLBACK_ORIGIN)
+    monkeypatch.setenv("FORGE_STUDIO_CALLBACK_EDGE_TOKEN", edge_token)
+
+    def ok(url, **kwargs):
+        assert (
+            url
+            == "https://multyverz-meadowbrook-callbacks-staging.vercel.app/api/forge/studio/redeem"
+        )
+        assert kwargs["headers"]["x-vercel-protection-bypass"] == edge_token
+        return httpx.Response(200, json=proof(), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(host.httpx, "post", ok)
+    assert host.redeem(CODE)["blklot"] == "7247028"
