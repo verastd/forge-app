@@ -66,15 +66,6 @@ export function cantGoAhead(why: string): string {
   return reason === '' ? `${CANT_GO_AHEAD}.` : `${CANT_GO_AHEAD}: ${reason}.`;
 }
 
-/** What a connected agent may do (scope `forge.tasks`), in the words the consent screen uses. */
-export const CAN = [
-  'See FORGE tasks',
-  'Claim and release tasks in your name',
-  'Report progress',
-  'Read your pull request’s check results',
-  'Submit your pull request link',
-] as const;
-
 /** What it may not, whatever it asks. */
 export const CANNOT = [
   'Push code for you',

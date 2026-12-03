@@ -661,6 +661,13 @@
       "id": {
         "type": "string"
       },
+      "scopes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "optional": true
+      },
       "clientName": {
         "type": "string"
       },

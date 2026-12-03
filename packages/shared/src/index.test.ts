@@ -654,6 +654,9 @@ describe('saved keys and connected agents', () => {
   it('a connected agent names its client and where it sends you back', () => {
     const agent = { id: 'g1', clientName: 'Claude', redirectHost: 'claude.ai', connectedAt: '2026-10-01T09:00:00Z' };
     expect(ConnectedAgentSchema.safeParse(agent).success).toBe(true);
+    const scopes = ['forge.creator.read'];
+    expect(ConnectedAgentSchema.parse({ ...agent, scopes }).scopes).toEqual(scopes);
+    expect(ConnectedAgentSchema.safeParse({ ...agent, scopes: 'forge.creator.read' }).success).toBe(false);
     expect(ConnectedAgentListSchema.safeParse({ agents: [{ ...agent, lastUsedAt: agent.connectedAt }] }).success).toBe(true);
     expect(ConnectedAgentSchema.safeParse({ ...agent, lastUsedAt: null }).success).toBe(false);
   });

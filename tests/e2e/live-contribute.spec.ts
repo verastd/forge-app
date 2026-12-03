@@ -1377,25 +1377,16 @@ test.describe('/me: your agent keys and connected agents', () => {
     await page.route('**/bff/bridge/me/keys/jules', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ credentials: [], vault: true }) }),
     );
-    await page.route('**/bff/oauth/grants', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          agents: [
-            {
-              id: 'grant_1',
-              clientName: 'Claude \u202Eevil',
-              redirectHost: 'claude.ai',
-              connectedAt: '2026-09-29T10:00:00Z',
-            },
-          ],
-        }),
-      }),
-    );
-    await page.route('**/bff/oauth/grants/grant_1', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ agents: [] }) }),
-    );
+    const legacyGrant = {
+      id: 'grant_1',
+      clientName: 'Claude \u202Eevil',
+      redirectHost: 'claude.ai',
+      connectedAt: '2026-09-29T10:00:00Z',
+    };
+    const readGrant = { ...legacyGrant, id: 'grant_read', clientName: 'Studio reader', scopes: ['forge.creator.read'] };
+    await serve(page, '**/bff/oauth/grants', { agents: [legacyGrant, readGrant] });
+    await serve(page, '**/bff/oauth/grants/grant_1', { agents: [readGrant] });
+    await serve(page, '**/bff/oauth/grants/grant_read', { agents: [] });
     await page.goto('/me');
 
     const keys = page.getByRole('region', { name: 'Your agent keys' });
@@ -1408,9 +1399,14 @@ test.describe('/me: your agent keys and connected agents', () => {
 
     const agents = page.getByRole('region', { name: 'Connected agents' });
     await expect(agents.getByText('Claude evil')).toBeVisible();
-    await expect(agents.getByText(/Sends you back to claude\.ai · connected/)).toBeVisible();
+    const tasks = agents.getByRole('listitem').filter({ hasText: 'Claude evil' });
+    await expect(tasks.getByText(/Sends you back to claude\.ai · connected/)).toBeVisible();
+    await expect(tasks.getByText('Contribute to FORGE tasks')).toBeVisible();
+    const reader = agents.getByRole('listitem').filter({ hasText: 'Studio reader' });
+    await expect(reader.getByText('Read Studio jobs on your property')).toBeVisible();
     await agents.getByRole('button', { name: 'Disconnect Claude evil' }).click();
     await expect(agents.getByText('Disconnected Claude evil. It can no longer reach FORGE as you.')).toBeVisible();
+    await agents.getByRole('button', { name: 'Disconnect Studio reader' }).click();
     await expect(agents.getByRole('link', { name: 'Connect your agent to FORGE' })).toHaveAttribute('href', '/connect');
   });
 
