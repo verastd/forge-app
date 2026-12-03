@@ -14,7 +14,7 @@
  *    redirect URI that isn't the client's) is shown here with no way on.
  * 5. The consent screen: who is asking, where it sends you back to, what it
  *    can and can't do, and Allow or Cancel, posted to ./decision. Only for
- *    scopes the screen describes (`forge.tasks`); anything else is refused.
+ *    scopes the screen describes.
  *
  * Never cached and never framed: next.config.mjs sets `Cache-Control:
  * no-store` and `X-Frame-Options: DENY` here, on top of the site-wide
@@ -26,10 +26,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
+import { allowedActions, scopesDescribed } from '../../../lib/connector-permissions';
 import { getSession } from '../../../lib/session';
 import { checkAuthorization } from './consent-api';
 import styles from './consent.module.css';
-import { CAN, CANNOT, cantGoAhead, NOTICES, RETURN_NOTE } from './copy';
+import { CANNOT, cantGoAhead, NOTICES, RETURN_NOTE } from './copy';
 import type { NoticeKind } from './copy';
 import {
   authorizeParamsFrom,
@@ -40,7 +41,6 @@ import {
   isLoopbackHost,
   oauthFields,
   returnTarget,
-  scopesDescribed,
 } from './oauth-request';
 
 export const dynamic = 'force-dynamic';
@@ -111,6 +111,8 @@ function ReturnPage({ to, description }: { to: string; description?: string }) {
 function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params: AuthorizeParams; login: string }) {
   const name = displayText(check.clientName, MAX_NAME_CHARS, 'An unnamed app');
   const host = displayText(check.redirectHost, MAX_HOST_CHARS, 'an unnamed address');
+  const canReadStudio = check.scopes.includes('forge.creator.read');
+  const canSubmit = check.scopes.includes('forge.creator.submit');
 
   return (
     <main className="page">
@@ -136,7 +138,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
             It will be able to
           </h2>
           <ul className={`${styles.list} ${styles.can}`}>
-            {CAN.map((line) => (
+            {allowedActions(check.scopes).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
@@ -144,6 +146,9 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
             It can’t
           </h2>
           <ul className={`${styles.list} ${styles.cannot}`}>
+            {canReadStudio && !canSubmit && <li>Edit a Studio job or publish it to your property</li>}
+            {canSubmit && <li>Approve a release or publish it to your property</li>}
+            {canSubmit && !canReadStudio && <li>List your Studio jobs or read their private briefs and manifests</li>}
             {CANNOT.map((line) => (
               <li key={line}>{line}</li>
             ))}
@@ -151,7 +156,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
         </section>
 
         <form method="post" action={`${CONSENT_PATH}/decision`} className="stack" aria-labelledby="consent-title">
-          {oauthFields(params).map(([field, value]) => (
+          {oauthFields({ ...params, scope: check.scopes.join(' ') }).map(([field, value]) => (
             <input key={field} type="hidden" name={field} value={value} />
           ))}
           <p>
@@ -159,7 +164,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           </p>
           <div className={styles.actions}>
             <button type="submit" name="decision" value="allow" className="btn btn-primary btn-lg">
-              Allow
+              {canSubmit ? 'Allow reading, editing and submission' : 'Allow'}
             </button>
             <button type="submit" name="decision" value="deny" className="btn btn-lg">
               Cancel
@@ -196,7 +201,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Se
   const outcome = await checkAuthorization(mapped.params);
   switch (outcome.kind) {
     case 'consent':
-      // The lists describe `forge.tasks` only: never ask consent for a scope they leave out.
+      // Every permission submitted by the form must appear on this screen.
       if (!scopesDescribed(outcome.check.scopes)) return <NoticePage kind="unavailable" />;
       return <ConsentScreen check={outcome.check} params={mapped.params} login={session.login} />;
     case 'return':

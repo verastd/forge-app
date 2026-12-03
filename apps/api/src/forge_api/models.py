@@ -542,6 +542,7 @@ class SavedCredentialList(BaseModel):
 
 class ConnectedAgent(BaseModel):
     id: str
+    scopes: list[str] = Field(default_factory=lambda: ["forge.tasks"])
     clientName: str  # self-declared by the client: untrusted text
     redirectHost: str
     connectedAt: str

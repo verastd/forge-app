@@ -521,6 +521,8 @@ export type SavedCredentialList = z.infer<typeof SavedCredentialListSchema>;
 
 export const ConnectedAgentSchema = z.object({
   id: z.string(),
+  /** Older connector APIs returned task grants without this field. */
+  scopes: z.array(z.string()).optional(),
   /** Self-declared by the client: untrusted, render as text. */
   clientName: z.string(),
   redirectHost: z.string(),

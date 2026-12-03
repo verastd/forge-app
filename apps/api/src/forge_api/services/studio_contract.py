@@ -56,15 +56,20 @@ class Starter(Wire):
     extensions: list[str] = Field(min_length=1, max_length=50)
 
 
-class Finalize(Wire):
-    type: Literal["forge.creator.finalize.v1"]
-    schemaVersion: Literal["1.0"]
+class DraftState(Wire):
+    """The exact working tree the caller observed before an edit or seal."""
+
     jobId: Ref
     submissionId: Ref
     manifestDigest: Digest
     expectedBaseRevisionId: Ref
     expectedDraftRevision: int = Field(ge=1, le=9007199254740991)
     expectedInventoryDigest: Digest
+
+
+class Finalize(DraftState):
+    type: Literal["forge.creator.finalize.v1"]
+    schemaVersion: Literal["1.0"]
     idempotencyKey: Ref
 
 
@@ -126,7 +131,12 @@ def signed(name: str, body: Doc) -> Doc:
     return {name: body, name + "Digest": digest(raw), "signature": sig}
 
 
-def inventory(source: dict[str, str]) -> Doc:
+def inventory(source: dict[str, str], limits: Doc | None = None) -> Doc:
+    limits = limits or {}
+    max_file = min(49152, limits.get("maxFileBytes", 49152))
+    max_total = min(524288, limits.get("maxSubmissionBytes", 524288))
+    if len(source) > min(50, limits.get("maxFiles", 50)):
+        raise fail(413, "source_limit")
     files = []
     total = 0
     for path, text in sorted(source.items()):
@@ -137,7 +147,7 @@ def inventory(source: dict[str, str]) -> Doc:
         if "\x00" in text:
             raise fail(422, "invalid_text")
         total += len(raw)
-        if len(raw) > 49152 or total > 524288 or len(source) > 50:
+        if len(raw) > max_file or total > max_total:
             raise fail(413, "source_limit")
         files.append({"path": path, "bytes": len(raw), "digest": digest(raw)})
     return {"type": "forge.creator.inventory.v1", "schemaVersion": "1.0", "files": files}
@@ -250,10 +260,9 @@ def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str)
     return {"job": job, "signedManifest": manifest, "source": starter.source, "draftRevision": 1}
 
 
-def seal(data: Doc, request: Finalize, actor: str) -> Doc:
+def check_draft(data: Doc, request: DraftState, inv: Doc) -> None:
     job = data["job"]
     manifest = data["signedManifest"]["manifest"]
-    inv = inventory(data["source"])
     if (
         request.jobId != job["jobId"]
         or request.submissionId != job["currentSubmissionId"]
@@ -263,6 +272,15 @@ def seal(data: Doc, request: Finalize, actor: str) -> Doc:
         or request.expectedInventoryDigest != doc_hash(inv)
     ):
         raise fail(409, "stale_submission")
+
+
+def seal(
+    data: Doc, request: Finalize, actor: str, channel: Literal["studio", "mcp"] = "studio"
+) -> Doc:
+    job = data["job"]
+    manifest = data["signedManifest"]["manifest"]
+    inv = inventory(data["source"], manifest["limits"])
+    check_draft(data, request, inv)
     if not set(manifest["filePolicy"]["requiredPaths"]) <= data["source"].keys():
         raise fail(422, "missing_deliverables")
     submission = {
@@ -282,7 +300,7 @@ def seal(data: Doc, request: Finalize, actor: str) -> Doc:
             "submissionId": request.submissionId,
             "sealedDraftRevision": request.expectedDraftRevision,
             "submittedBy": actor,
-            "channel": "studio",
+            "channel": channel,
             **(
                 {"parentSubmissionId": data["parentSubmissionId"]}
                 if "parentSubmissionId" in data
