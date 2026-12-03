@@ -18,11 +18,12 @@ const permissions: ReadonlyMap<string, { label: string; allows: readonly string[
     ],
   }],
   ['forge.creator.submit', {
-    label: 'Read, edit and submit Studio source for validation',
+    label: 'Read, edit or delete Studio draft files and submit for validation',
     allows: [
       'See file names, versions and submission status for an existing Studio job on your verified property',
       'Read the contents of individual private text source files in that job',
       'Write or replace text source files in that job',
+      'Delete an individual draft file if it still matches the version the app checked',
       'Seal a version, send it to Forge for validation and read its submission receipt',
     ],
   }],

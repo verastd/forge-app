@@ -287,9 +287,12 @@ test.describe('helpers', () => {
     expect(allowedActions(['forge.creator.submit'])).toContain(sourcePermission);
     expect(creator).not.toContain(sourcePermission);
     expect(tasks).not.toContain(sourcePermission);
+    const deletion = 'Delete an individual draft file if it still matches the version the app checked';
+    expect(allowedActions(['forge.creator.submit'])).toContain(deletion);
+    expect([...tasks, ...creator]).not.toContain(deletion);
     expect(connectionAccess()).toBe('Contribute to FORGE tasks');
     expect(connectionAccess(['forge.creator.read'])).toBe('Read Studio jobs on your property');
-    expect(connectionAccess(['forge.creator.submit'])).toBe('Read, edit and submit Studio source for validation');
+    expect(connectionAccess(['forge.creator.submit'])).toBe('Read, edit or delete Studio draft files and submit for validation');
     expect(connectionAccess(['unknown'])).toBe('Unrecognized permission');
     expect(connectionAccess([])).toBe('No permissions');
   });
@@ -734,6 +737,7 @@ test.describe('with a stand-in API on the demo server’s API port', () => {
         await expect(page.getByText('Approve a release or publish it to your property')).toBeVisible();
         const permissions = page.getByRole('list').filter({ hasText: 'Write or replace text source files in that job' });
         await expect(permissions.getByText('Read the contents of individual private text source files in that job')).toBeVisible();
+        await expect(permissions.getByText('Delete an individual draft file if it still matches the version the app checked')).toBeVisible();
         const combined = scope.includes('forge.creator.read');
         await expect(page.getByText('List Studio jobs for your verified property')).toHaveCount(combined ? 1 : 0);
         await expect(page.getByText('Claim and release tasks in your name')).toHaveCount(combined ? 1 : 0);
