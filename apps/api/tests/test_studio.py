@@ -408,11 +408,51 @@ def test_private_host_transport(monkeypatch):
 
     monkeypatch.setattr(host.httpx, "post", response(200))
     assert host.redeem(CODE)["blklot"] == "7247028"
-    for status, expected in ((302, 503), (401, 503), (403, 403), (503, 503)):
+    for status, expected in ((302, 503), (401, 503), (403, 503), (503, 503)):
         monkeypatch.setattr(host.httpx, "post", response(status))
         with pytest.raises(ApiError) as error:
             host.redeem(CODE)
         assert error.value.status_code == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "body", "reported_status", "code"),
+    [
+        ("redeem", 403, {"error": "attestation_required"}, 403, "attestation_required"),
+        ("recheck", 403, {"error": "not_invited"}, 403, "not_invited"),
+        ("redeem", 401, {"error": "sign_in_required"}, 401, "host_sign_in_required"),
+        ("redeem", 401, {"error": "service_auth_required"}, 503, "integration_unavailable"),
+        ("redeem", 403, {"error": "banned", "scope": "platform"}, 403, "banned"),
+        ("redeem", 403, {"decision": "deny", "error": "no_current_authority"}, 410,
+         "handoff_unusable"),
+        ("recheck", 403, {"decision": "deny", "error": "no_current_authority"}, 403,
+         "authority_denied"),
+        ("redeem", 403, {"decision": "deny", "reason": "no_current_authority"}, 403,
+         "entitlement_revoked"),
+        ("redeem", 410, {"error": "handoff_expired"}, 410, "handoff_expired"),
+        ("redeem", 403, {"error": "unknown"}, 503, "integration_unavailable"),
+        ("redeem", 403, None, 503, "integration_unavailable"),
+    ],
+)
+def test_host_refusals(monkeypatch, path, status, body, reported_status, code):
+    import httpx
+
+    from forge_api.services.errors import ApiError
+
+    monkeypatch.setenv("FORGE_STUDIO_HOST_ORIGIN", "https://parcel.example")
+    monkeypatch.setenv("FORGE_STUDIO_HOST_TOKEN", "s" * 48)
+
+    def refused(url, **kwargs):
+        request = httpx.Request("POST", url)
+        if body is None:
+            return httpx.Response(status, text="<html>Access denied</html>", request=request)
+        return httpx.Response(status, json=body, request=request)
+
+    monkeypatch.setattr(host.httpx, "post", refused)
+    with pytest.raises(ApiError) as error:
+        host.call("/api/forge/studio/" + path, {})
+    assert error.value.status_code == reported_status
+    assert error.value.payload == {"error": code}
 
 
 def test_dedicated_callback_credentials_and_destinations(monkeypatch):

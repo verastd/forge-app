@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from forge_api.services.errors import ApiError
 from forge_api.services.studio_contract import Doc, fail
 
 LOT = "7247028"
@@ -37,6 +38,34 @@ def origin(name: str) -> str:
     return value
 
 
+def callback_refusal(response: httpx.Response, path: str) -> ApiError:
+    # An edge protection page or a service credential failure says nothing about the owner.
+    media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media == "application/json" and len(response.content) <= 8192:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            code = body.get("error")
+            if response.status_code == 401 and code == "sign_in_required":
+                return fail(401, "host_sign_in_required")
+            if response.status_code == 403:
+                if code in ("attestation_required", "not_invited", "banned"):
+                    return fail(403, code)
+                if body.get("decision") == "deny":
+                    if body.get("reason") == "no_current_authority":
+                        return fail(403, "entitlement_revoked")
+                    if code == "no_current_authority":
+                        if path == "/api/forge/studio/redeem":
+                            return fail(410, "handoff_unusable")
+                        return fail(403, "authority_denied")
+            if response.status_code == 410 and path == "/api/forge/studio/redeem":
+                if code in ("handoff_used", "handoff_expired"):
+                    return fail(410, code)
+    return fail(503, "integration_unavailable")
+
+
 def post_json(url: str, key_env: str, body: Doc, *, edge_token: str | None = None) -> Doc:
     key = os.environ.get(key_env, "")
     if len(key) < 32:
@@ -53,6 +82,9 @@ def post_json(url: str, key_env: str, body: Doc, *, edge_token: str | None = Non
             timeout=12,
             trust_env=False,
         )
+        path = urlsplit(url).path
+        if response.status_code in {401, 403, 410} and path in STUDIO_CALLBACK_PATHS:
+            raise callback_refusal(response, path)
         if response.status_code in {403, 410}:
             raise fail(403, "authority_denied")
         response.raise_for_status()

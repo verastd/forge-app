@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 import { bffError, forward, isSameOrigin } from '../../../../lib/bff-forward';
 import { handoffCookie } from '../../../../lib/studio';
+import { handoffRecovery } from '../../../../lib/studio-errors';
 
 type Context = { params: Promise<{ path: string[] }> };
 
@@ -19,7 +20,12 @@ async function handle(request: NextRequest, context: Context): Promise<Response>
     headers.delete('content-length');
     const exchange = new NextRequest(request.url, { method: 'POST', headers, body: JSON.stringify({ code }) });
     const response = await forward(exchange, { method: 'POST', identity: 'required', upstreamPath: '/api/studio/connect' });
-    if (response.ok || response.status === 409) jar.set(cookie.name, '', { ...cookie.options, maxAge: 0 });
+    let clear = response.ok || response.status === 409;
+    if (!clear && [400, 401, 403, 410].includes(response.status)) {
+      const refusal = await response.clone().json().catch(() => null);
+      clear = handoffRecovery(refusal?.error) !== null;
+    }
+    if (clear) jar.set(cookie.name, '', { ...cookie.options, maxAge: 0 });
     return response;
   }
   const method = request.method;

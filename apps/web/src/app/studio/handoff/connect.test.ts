@@ -1,0 +1,41 @@
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST } from '../../bff/studio/[...path]/route';
+import { handoffRecovery } from '../../../lib/studio-errors';
+
+const { set, forward } = vi.hoisted(() => ({ set: vi.fn(), forward: vi.fn() }));
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: 'fixture-grant' }), set }) }));
+vi.mock('../../../lib/bff-forward', () => ({ forward, isSameOrigin: () => true }));
+
+function connect() {
+  return POST(new NextRequest('https://studio.example/bff/studio/connect', { method: 'POST' }),
+    { params: Promise.resolve({ path: ['connect'] }) });
+}
+
+describe('explicit property consent', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each([
+    [403, 'attestation_required', 'parcel'], [403, 'not_invited', 'parcel'],
+    [401, 'host_sign_in_required', 'parcel'], [403, 'entitlement_revoked', 'parcel'],
+    [403, 'banned', 'stop'], [403, 'already_linked', 'stop'],
+    [410, 'handoff_unusable', 'connect'], [409, 'handoff_used', 'connect'],
+  ] as const)('clears rejected consent and selects the right action for %s %s', async (status, error, action) => {
+    forward.mockResolvedValueOnce(Response.json({ error }, { status }));
+    const response = await connect();
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error });
+    expect(set).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({ maxAge: 0 }));
+    expect(handoffRecovery(error)).toBe(action);
+  });
+
+  it('preserves the grant across a transient callback failure and clears it on success', async () => {
+    forward.mockResolvedValueOnce(Response.json({ error: 'integration_unavailable' }, { status: 503 }));
+    expect((await connect()).status).toBe(503);
+    expect(set).not.toHaveBeenCalled();
+    forward.mockResolvedValueOnce(Response.json({ connected: true }));
+    expect((await connect()).ok).toBe(true);
+    expect(set).toHaveBeenCalledOnce();
+  });
+});

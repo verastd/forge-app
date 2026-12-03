@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { openOwnerHandoff } from './owner-handoff';
+import { handoffRecovery } from '../../lib/studio-errors';
 import styles from './studio.module.css';
 
 type Status = {
@@ -37,8 +38,14 @@ const messages: Record<string, string> = {
   studio_disabled: 'Studio is currently closed.',
   stale_file: 'This file has changed in another session. Refresh to load the saved version.',
   stale_submission: 'The project changed. Refresh and review the saved files before submitting.',
-  entitlement_revoked: 'Multyverz could not confirm your current access to this property.',
-  authority_denied: 'Multyverz could not confirm access. Reconnect to check who currently owns the property.',
+  entitlement_revoked: 'Multyverz could not confirm current access to this property. Open the parcel to check your linked account.',
+  authority_denied: 'Multyverz could not validate the saved property connection. Reconnect to check current access.',
+  host_sign_in_required: 'Sign in to Multyverz again, then choose Create with Forge from the parcel.',
+  attestation_required: 'Open the parcel, accept the current Multyverz pilot notice, then choose Create with Forge again.',
+  not_invited: 'This Multyverz account needs an invitation to the staging pilot. Open the parcel with an invited account or contact the pilot organizer.',
+  banned: 'Multyverz has restricted this account’s pilot access. Contact the pilot organizer.',
+  integration_unavailable: 'Studio could not reach the property service. Try again in a moment.',
+  handoff_unusable: 'This connection can no longer be used. Reconnect to request a fresh invitation.',
   already_linked: 'This property identity is already connected to another Forge account.',
   handoff_used: 'This invitation has already been used. Reconnect to request another.',
   handoff_expired: 'The invitation expired. Reconnect to request another.',
@@ -61,7 +68,7 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
   const [brief, setBrief] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [needsHandoff, setNeedsHandoff] = useState(false);
+  const [recovery, setRecovery] = useState<ReturnType<typeof handoffRecovery>>(null);
   const [waitingForOwner, setWaitingForOwner] = useState(false);
   const stopHandoff = useRef<(() => void) | null>(null);
   const [preview, setPreview] = useState('');
@@ -83,9 +90,10 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
     setItem(data); setPath(selected); setText(data.source[selected] ?? ''); setPreview('');
   }
   function report(reason: unknown) {
-    const lostHandoff = reason instanceof StudioError && ['authority_denied', 'handoff_expired', 'handoff_used', 'not_found'].includes(reason.code);
-    setNeedsHandoff(lostHandoff);
-    if (lostHandoff) setConnect(false);
+    const action = reason instanceof StudioError
+      ? (reason.code === 'not_found' ? 'connect' : handoffRecovery(reason.code)) : null;
+    setRecovery(action);
+    if (action) setConnect(false);
     if (reason instanceof StudioError && [401, 403, 404].includes(reason.status)) {
       setItem(null); setParcel(null); setText(''); setPreview('');
     }
@@ -111,7 +119,7 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
   }, [handoff]);
 
   async function run(action: () => Promise<void>) {
-    setBusy(true); setError(''); setNeedsHandoff(false);
+    setBusy(true); setError(''); setRecovery(null);
     try { await action(); } catch (reason) { report(reason); } finally { setBusy(false); }
   }
   const base = 'jobs/' + item?.job.jobId;
@@ -119,7 +127,8 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
   return <main className={styles.studio}>
     <header><h1>Private Creator Studio</h1>{parcel && <p>{parcel.propertyName}</p>}</header>
     {error && <p role="alert">{error}</p>}
-    {needsHandoff && parcelUrl && <section>
+    {recovery === 'parcel' && parcelUrl && <a href={parcelUrl} referrerPolicy="no-referrer">Open 84 Meadowbrook Dr in Multyverz</a>}
+    {recovery === 'connect' && parcelUrl && <section>
       {waitingForOwner && <p role="status">Finish the ownership check in the Multyverz window. You’ll return here to confirm the connection.</p>}
       <button disabled={busy || waitingForOwner} onClick={openProperty}>Connect 84 Meadowbrook Dr</button>
       {waitingForOwner && <button onClick={() => {
@@ -175,7 +184,7 @@ export function Studio({ login, handoff, parcelUrl }: { login: string; handoff: 
       })}>Get private preview</button>}
       {preview && <a href={preview} target="_blank" rel="noopener noreferrer">Play on 84 Meadowbrook Dr</a>}
     </section>}
-    {!connect && !needsHandoff && <button disabled={busy} onClick={() => {
+    {!connect && !recovery && <button disabled={busy} onClick={() => {
       if (!dirty || window.confirm('Discard your unsaved edit and reload the saved project?')) void run(refresh);
     }}>{dirty ? 'Discard edit and refresh' : 'Refresh project'}</button>}
   </main>;
