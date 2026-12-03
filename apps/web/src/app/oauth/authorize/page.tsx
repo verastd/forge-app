@@ -148,7 +148,6 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           <ul className={`${styles.list} ${styles.cannot}`}>
             {canReadStudio && !canSubmit && <li>Edit a Studio job or publish it to your property</li>}
             {canSubmit && <li>Approve a release or publish it to your property</li>}
-            {canSubmit && <li>Read the contents of existing private source files</li>}
             {canSubmit && !canReadStudio && <li>List your Studio jobs or read their private briefs and manifests</li>}
             {CANNOT.map((line) => (
               <li key={line}>{line}</li>
@@ -165,7 +164,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           </p>
           <div className={styles.actions}>
             <button type="submit" name="decision" value="allow" className="btn btn-primary btn-lg">
-              {canSubmit ? 'Allow editing and submission' : 'Allow'}
+              {canSubmit ? 'Allow reading, editing and submission' : 'Allow'}
             </button>
             <button type="submit" name="decision" value="deny" className="btn btn-lg">
               Cancel
