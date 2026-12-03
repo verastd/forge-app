@@ -11,6 +11,8 @@ The sealed worker delivery contains exactly `signedManifest`, `signedReceipt`, `
 
 The Studio flag is `creator_studio` in `FORGE_FLAGS_JSON` on both Web and API. It defaults off. The Next.js deployment needs the staging Forge sign-in configuration, the same assertion secret as its API, its own public origin, and the exact Multyverz origin in `FORGE_STUDIO_HOST_ORIGIN`. Configure `FORGE_API_URL` for the isolated persistent API.
 
+For the private staging API, run one `uvicorn forge_api.studio_staging:app` process on its allocated loopback port with `--no-access-log`. This entrypoint registers only the authenticated Studio routes and runs the validation outbox. It requires an explicit absolute `FORGE_STATE_DB_PATH` on the staging volume. The web tier handles owner sign-in and forwards its signed identity assertion. The contribution connector and its OAuth routes run in their own deployment.
+
 | Private API setting | Purpose |
 | --- | --- |
 | `FORGE_STATE_DB_PATH` | Durable SQLite volume for links, encrypted jobs, receipt history and the validation outbox. Run the pilot API with one process. |
