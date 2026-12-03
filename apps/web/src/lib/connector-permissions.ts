@@ -17,6 +17,14 @@ const permissions: ReadonlyMap<string, { label: string; allows: readonly string[
       'Read each job’s private brief and signed manifest, including its requirements',
     ],
   }],
+  ['forge.creator.submit', {
+    label: 'Edit and submit Studio source for validation',
+    allows: [
+      'See file names, versions and submission status for an existing Studio job on your verified property',
+      'Write or replace text source files in that job',
+      'Seal a version, send it to Forge for validation and read its submission receipt',
+    ],
+  }],
 ]);
 
 export function scopesDescribed(scopes: readonly string[]): boolean {

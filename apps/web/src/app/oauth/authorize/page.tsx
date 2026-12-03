@@ -111,6 +111,8 @@ function ReturnPage({ to, description }: { to: string; description?: string }) {
 function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params: AuthorizeParams; login: string }) {
   const name = displayText(check.clientName, MAX_NAME_CHARS, 'An unnamed app');
   const host = displayText(check.redirectHost, MAX_HOST_CHARS, 'an unnamed address');
+  const canReadStudio = check.scopes.includes('forge.creator.read');
+  const canSubmit = check.scopes.includes('forge.creator.submit');
 
   return (
     <main className="page">
@@ -144,7 +146,10 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
             It can’t
           </h2>
           <ul className={`${styles.list} ${styles.cannot}`}>
-            {check.scopes.includes('forge.creator.read') && <li>Edit a Studio job or publish it to your property</li>}
+            {canReadStudio && !canSubmit && <li>Edit a Studio job or publish it to your property</li>}
+            {canSubmit && <li>Approve a release or publish it to your property</li>}
+            {canSubmit && <li>Read the contents of existing private source files</li>}
+            {canSubmit && !canReadStudio && <li>List your Studio jobs or read their private briefs and manifests</li>}
             {CANNOT.map((line) => (
               <li key={line}>{line}</li>
             ))}
@@ -160,7 +165,7 @@ function ConsentScreen({ check, params, login }: { check: AuthorizeCheck; params
           </p>
           <div className={styles.actions}>
             <button type="submit" name="decision" value="allow" className="btn btn-primary btn-lg">
-              Allow
+              {canSubmit ? 'Allow editing and submission' : 'Allow'}
             </button>
             <button type="submit" name="decision" value="deny" className="btn btn-lg">
               Cancel
