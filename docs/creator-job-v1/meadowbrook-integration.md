@@ -1,6 +1,8 @@
 # Meadowbrook pilot integration
 
-Forge App receives the host's one-time parcel handoff at `POST /studio/handoff`. The host submits a top-level HTML form from its configured HTTPS origin with the opaque `code`. Forge drops the code from the URL, keeps it in a short-lived HTTP-only cookie, and shows the signed-in Forge account before the user chooses **Connect this property**. The Forge server redeems the code once. The parcel ID and the account come from Multyverz. Forge associates the verified host subject with one signed-in Forge account.
+On the Multyverz parcel page, **Create with Forge** opens `GET /studio/handoff`. Studio redirects to `/studio` and completes sign-in. The signed-in member selects **Connect 84 Meadowbrook Dr**. Studio opens the parcel in a new window. If Vercel sign-in interrupts that window, finish signing in there, return to Studio, and select the parcel again.
+
+Multyverz verifies the owner and current ownership period. The two windows check each other's configured HTTPS origin, the initiating window and a fresh per-attempt nonce. Multyverz issues a one-time code after those checks and returns it directly to the Studio window. Studio sends the code in a same-origin JSON `POST /studio/handoff` and stores it in a short-lived HttpOnly cookie. The URL contains only the parcel and launch mode. When the member chooses **Connect this property**, the Forge server redeems the code and binds the verified host subject to that Forge account.
 
 The Studio UI is `/studio`. Its same-origin BFF and private API use `/bff/studio` and `/api/studio`. The pilot is scoped to host lot `7247028`, Upland mainnet property `79520532643411`. The host's opaque property reference and owner epoch identify each private project. A fresh host check is required for every owner operation.
 
