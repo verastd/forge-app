@@ -1734,9 +1734,12 @@ def _manifest(**overrides: Any) -> bytes:
         _manifest(testGlobs=["tests/{unit,e2e}/**"]),  # minimatch and git read braces apart
         _manifest(testGlobs=["tests/[ab]/**"]),
         _manifest(testGlobs=["!tests/**"]),
-        b'{"version": 1, "testGlobs": ["t/**"], "protectedPaths": [".github/"], "pad": "'
-        + b"x" * (256 * 1024)
-        + b'"}',
+        pytest.param(
+            b'{"version": 1, "testGlobs": ["t/**"], "protectedPaths": [".github/"], "pad": "'
+            + b"x" * (256 * 1024)
+            + b'"}',
+            id="oversized-protocol",
+        ),
     ],
 )
 def test_rules_forge_cant_read_mean_no_pull_request(
