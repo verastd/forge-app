@@ -10,17 +10,20 @@ const labels = {
   submitted: 'Submitted for private review',
   in_review: 'In review',
   changes_requested: 'Changes requested',
+  approved_private: 'Privately approved',
   withdrawn: 'Withdrawn from review',
 };
 type Status = ReviewCandidate & {
   status: keyof typeof labels; revision: number; receiptId: string | null; reason: string | null;
   nextActor: 'creator' | 'reviewer';
+  privateApproval?: { manifestDigest: string; listingDigest: string; claimReceiptId: string; publicationAuthorized: false };
 };
 const explanations = {
   private_draft: 'Submit this saved version when you are ready for a designated reviewer to see it.',
   submitted: 'A designated reviewer can now claim this version.',
   in_review: 'A reviewer is checking this version.',
   changes_requested: 'Use the reviewer’s feedback to prepare a revised build.',
+  approved_private: 'The reviewer approved this exact build and listing. Publication requires separate authorization.',
   withdrawn: 'This version has left the private review queue.',
 };
 
@@ -44,6 +47,9 @@ export function MarketplaceReview({ candidate, canSubmit }: { candidate: ReviewC
       if (receipt.draftId !== draftId || receipt.projectId !== projectId || receipt.jobId !== jobId ||
         receipt.submissionId !== submissionId || receipt.artifactDigest !== artifactDigest || receipt.resultDigest !== resultDigest)
         throw new StudioError('stale_submission', 409);
+      if (!Object.hasOwn(labels, receipt.status) || (receipt.status === 'approved_private'
+        ? receipt.privateApproval?.publicationAuthorized !== false : receipt.privateApproval !== undefined))
+        throw new StudioError('marketplace_review_unavailable', 503);
       return receipt;
     };
     let confirmed = false;
@@ -93,6 +99,11 @@ export function MarketplaceReview({ candidate, canSubmit }: { candidate: ReviewC
       {(!maySubmit || canSubmit) && <p>{explanations[review.status]}</p>}
       {review.reason && <div><h5>Reviewer feedback</h5><p>{review.reason}</p></div>}
       {review.receiptId && <p>Review receipt <code>{review.receiptId}</code> · Revision {review.revision}</p>}
+      {review.privateApproval && <details><summary>Private approval evidence</summary>
+        <p>Manifest digest <code>{review.privateApproval.manifestDigest}</code></p>
+        <p>Listing digest <code>{review.privateApproval.listingDigest}</code></p>
+        <p>Review claim receipt <code>{review.privateApproval.claimReceiptId}</code></p>
+      </details>}
       {maySubmit ? canSubmit && <button type="button" disabled={busy} onClick={() => void run('submit_review', review.revision)}>
         Submit for private review</button> :
         <button type="button" disabled={busy} onClick={() => void run('withdraw_review', review.revision)}>Withdraw from review</button>}

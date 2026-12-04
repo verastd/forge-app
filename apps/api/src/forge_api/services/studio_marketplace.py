@@ -9,7 +9,7 @@ from forge_api.services import studio
 from forge_api.services import studio_host as host
 from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB
-from forge_api.services.studio_contract import Digest, Doc, Ref, Wire, fail, pack
+from forge_api.services.studio_contract import Digest, Doc, Ref, Wire, doc_hash, fail, pack
 from forge_api.services.studio_references import read_reference
 
 CALLBACK = "/api/forge/studio/marketplace-draft"
@@ -64,7 +64,14 @@ type DraftAction = Prepare | Create | ReviewStatus | ReviewChange
 
 
 class ReviewReceipt(Wire):
-    status: Literal["private_draft", "submitted", "in_review", "changes_requested", "withdrawn"]
+    status: Literal[
+        "private_draft",
+        "submitted",
+        "in_review",
+        "changes_requested",
+        "approved_private",
+        "withdrawn",
+    ]
     revision: Revision
     receiptId: Uuid | None
     updatedAt: str | None
@@ -72,7 +79,16 @@ class ReviewReceipt(Wire):
     reason: Annotated[Text, Field(max_length=500)] | None
 
 
-def review_receipt(answer: Doc, coordinates: Doc, body: ReviewStatus | ReviewChange) -> Doc:
+class PrivateApproval(Wire):
+    manifestDigest: Digest
+    listingDigest: Digest
+    claimReceiptId: Uuid
+    publicationAuthorized: bool
+
+
+def review_receipt(
+    answer: Doc, coordinates: Doc, body: ReviewStatus | ReviewChange, manifest_digest: str
+) -> Doc:
     exact = {**coordinates, "draftId": body.draftId}
     try:
         if (
@@ -97,9 +113,22 @@ def review_receipt(answer: Doc, coordinates: Doc, body: ReviewStatus | ReviewCha
             status = "submitted" if body.action == "submit_review" else "withdrawn"
             if receipt.status != status or receipt.revision != body.expectedRevision + 1:
                 raise ValueError
+        reviewed = {**exact, **receipt.model_dump()}
+        if receipt.status == "approved_private":
+            approval = PrivateApproval.model_validate(answer["privateApproval"])
+            if (
+                approval.publicationAuthorized
+                or approval.manifestDigest != manifest_digest
+                or approval.claimReceiptId == receipt.receiptId
+                or receipt.revision < 3
+            ):
+                raise ValueError
+            reviewed["privateApproval"] = approval.model_dump()
+        elif "privateApproval" in answer:
+            raise ValueError
     except (ValueError, KeyError, TypeError) as exc:
         raise fail(503, "marketplace_review_unavailable") from exc
-    return {**exact, **receipt.model_dump()}
+    return reviewed
 
 
 def saved_receipt(answer: Doc, candidate: Doc) -> Doc:
@@ -192,7 +221,7 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
         if isinstance(body, ReviewChange):
             request.update(requestId=body.requestId, expectedRevision=body.expectedRevision)
 
-    def check_current(draft_id: str | None = None) -> None:
+    def check_current(draft_id: str | None = None, listing_digest: str | None = None) -> None:
         with db.transaction():
             studio.fence(db, member, binding, until)
             current = selected_submission()
@@ -201,13 +230,21 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
                 != validation["resultDigest"]
             ):
                 raise fail(409, "stale_submission")
-            if draft_id is None or current.get("marketplaceDraftId") == draft_id:
+            if draft_id is None:
                 return
-            if "marketplaceDraftId" in current:
+            previous_id = current.get("marketplaceDraftId")
+            previous_digest = current.get("marketplaceListingDigest")
+            if previous_id not in (None, draft_id) or (
+                listing_digest is not None and previous_digest not in (None, listing_digest)
+            ):
                 raise fail(503, "marketplace_review_unavailable")
-            # Keep only the host-confirmed locator in the encrypted submission. Every
-            # subsequent status read or change still goes through the host.
+            if previous_id == draft_id and (
+                listing_digest is None or listing_digest == previous_digest
+            ):
+                return
             current["marketplaceDraftId"] = draft_id
+            if listing_digest is not None:
+                current["marketplaceListingDigest"] = listing_digest
             if studio.load(db, job_id)["job"]["currentSubmissionId"] == body.submissionId:
                 studio.save(db, current)
             else:
@@ -240,11 +277,11 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
             },
         }
     if isinstance(body, (ReviewStatus, ReviewChange)):
-        reviewed = review_receipt(answer, coordinates, body)
-        check_current(body.draftId)
+        reviewed = review_receipt(answer, coordinates, body, result["manifestDigest"])
+        check_current(body.draftId, reviewed.get("privateApproval", {}).get("listingDigest"))
         return reviewed
     saved = saved_receipt(answer, candidate)
     if isinstance(body, Create) and saved["listing"] != body.listing.model_dump():
         raise fail(409, "marketplace_draft_conflict")
-    check_current(saved["draftId"])
+    check_current(saved["draftId"], doc_hash(saved["listing"]))
     return {**info, **saved, **({"reviewEnabled": True} if reviews else {})}

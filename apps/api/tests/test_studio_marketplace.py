@@ -9,7 +9,7 @@ from forge_api.services import studio
 from forge_api.services import studio_host as host
 from forge_api.services import studio_validation as validator
 from forge_api.services.state import get_state_db
-from forge_api.services.studio_contract import fail, signed
+from forge_api.services.studio_contract import doc_hash, fail, signed
 from forge_api.services.studio_marketplace import CALLBACK
 
 from .studio_game_helpers import install_game
@@ -381,6 +381,65 @@ def test_unsupported_or_unacknowledged_transition(game, client, monkeypatch):
     reopen = post({"action": "prepare"}).json()
     assert reopen["state"] == "private_draft" and "reviewEnabled" not in reopen
     assert len(calls) == 1
+
+
+def test_private_approval_is_bound_to_build_listing_and_claim(game, client, monkeypatch):
+    post, saved, receipt, _ = enable_saved_game(game, client, monkeypatch)
+    db = get_state_db()
+    data = studio.load(db, saved["jobId"])
+    status = {"action": "review_status", "draftId": saved["draftId"]}
+    approval = {
+        "manifestDigest": data["validationEnvelope"]["result"]["manifestDigest"],
+        "listingDigest": doc_hash(saved["listing"]),
+        "claimReceiptId": str(uuid4()),
+        "publicationAuthorized": False,
+    }
+    decision = {
+        **receipt,
+        "status": "approved_private",
+        "revision": 3,
+        "receiptId": str(uuid4()),
+        "updatedAt": "2026-12-04T13:00:00Z",
+        "privateApproval": approval,
+    }
+
+    def check(**changes):
+        receipt.clear()
+        receipt.update({**decision, **changes})
+        return post(status)
+
+    assert check().json()["privateApproval"] == approval
+    for bad in (
+        {"privateApproval": None},
+        {"privateApproval": {k: v for k, v in approval.items() if k != "publicationAuthorized"}},
+        *(
+            {"privateApproval": {**approval, "publicationAuthorized": v}}
+            for v in (True, 0, "false")
+        ),
+        {"privateApproval": {**approval, "manifestDigest": "sha256:" + "0" * 64}},
+        {"privateApproval": {**approval, "listingDigest": "sha256:" + "0" * 64}},
+        {"privateApproval": {**approval, "claimReceiptId": "invalid"}},
+        {"privateApproval": {**approval, "claimReceiptId": decision["receiptId"]}},
+        {"nextActor": "reviewer"},
+        {"revision": 1},
+        {"status": "withdrawn"},
+    ):
+        assert check(**bad).json()["error"] == "marketplace_review_unavailable"
+    receipt.clear()
+    receipt.update({k: v for k, v in decision.items() if k != "privateApproval"})
+    assert post(status).status_code == 503
+    # A draft created before listing digests were stored still has its original host receipt.
+    del data["marketplaceListingDigest"]
+    studio.save(db, data)
+    assert check().json()["privateApproval"] == approval
+    assert studio.load(db, saved["jobId"])["marketplaceListingDigest"] == approval["listingDigest"]
+    assert post({**status, "action": "approve_private"}).status_code == 422
+    del receipt["privateApproval"]
+    receipt.update(status="withdrawn", revision=4, receiptId=str(uuid4()))
+    withdrawn = post(
+        {**status, "action": "withdraw_review", "requestId": str(uuid4()), "expectedRevision": 3}
+    )
+    assert withdrawn.json()["status"] == "withdrawn" and "privateApproval" not in withdrawn.json()
 
 
 def test_original_draft_id_recovers_legacy_archived_receipt(game, client, monkeypatch):

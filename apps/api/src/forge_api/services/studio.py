@@ -651,6 +651,7 @@ def revise(
             "validation",
             "finalize",
             "marketplaceDraftId",
+            "marketplaceListingDigest",
         ):
             data.pop(field, None)
         job.update(state="drafting", currentSubmissionId=new_id())

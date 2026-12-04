@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { signInAs } from './helpers/session';
 
-for (const current of [true, false]) {
-  test(`a publisher can withdraw a quarantined ${current ? 'current' : 'archived'} game from its receipt`, async ({ page, baseURL }) => {
+for (const [current, phase] of [[true, 'submitted'], [false, 'submitted'], [false, 'approved_private']] as const) {
+  test(`a publisher can withdraw a quarantined ${current ? 'current' : 'archived'} ${phase} game from its receipt`, async ({ page, baseURL }) => {
     const job = 'a'.repeat(32), submission = 'b'.repeat(32), artifact = 'sha256:' + 'c'.repeat(64);
     const candidate = { draftId: '99b69066-75ad-42ca-a21e-b98011d3c65a', jobId: job, submissionId: submission,
       artifactDigest: artifact, projectId: 'project-1', resultDigest: 'sha256:' + 'd'.repeat(64) };
@@ -14,22 +14,34 @@ for (const current of [true, false]) {
     } }));
     await page.route(path + '/release-state', route => route.fulfill({ status: 409, json: {error:'release_blocked'} }));
     const actions: string[] = [];
+    const revision = phase === 'approved_private' ? 3 : 1;
+    const approval = { manifestDigest: 'sha256:' + 'e'.repeat(64), listingDigest: 'sha256:' + 'f'.repeat(64),
+      claimReceiptId: '6bfb147a-629a-426d-8115-d42b35ae0331', publicationAuthorized: false };
     let withdrawn = false;
     await page.route(path + '/marketplace-draft', route => {
       const body = route.request().postDataJSON();
       expect(body).toMatchObject({draftId: candidate.draftId, submissionId: submission, artifactDigest: artifact});
       actions.push(body.action);
       if (body.action === 'withdraw_review') {
-        expect(body.expectedRevision).toBe(1);
+        expect(body.expectedRevision).toBe(revision);
         withdrawn = true;
       }
-      return route.fulfill({json: {...candidate, revision: withdrawn ? 2 : 1, status: withdrawn ? 'withdrawn' : 'submitted',
-        reason: null, receiptId: withdrawn ? 'review-2' : 'review-1', nextActor: withdrawn ? 'creator' : 'reviewer'}});
+      return route.fulfill({json: {...candidate, revision: withdrawn ? revision + 1 : revision, status: withdrawn ? 'withdrawn' : phase,
+        reason: null, receiptId: withdrawn ? 'withdrawal' : 'decision', nextActor: withdrawn || phase === 'approved_private' ? 'creator' : 'reviewer',
+        ...(!withdrawn && phase === 'approved_private' ? {privateApproval: approval} : {})}});
     });
     await page.goto('/studio/receipts/' + job + '/' + submission);
     if (current) await expect(page.getByText('Playback is blocked for this version.')).toBeVisible();
+    if (phase === 'approved_private') {
+      await expect(page.getByText('Privately approved', {exact:true})).toBeVisible();
+      await expect(page.getByText(/Publication requires separate authorization/)).toBeVisible();
+      await page.getByText('Private approval evidence').click();
+      for (const value of [approval.manifestDigest, approval.listingDigest, approval.claimReceiptId])
+        await expect(page.getByText(value, {exact:true})).toBeVisible();
+    }
     await page.getByRole('button', {name:'Withdraw from review'}).click();
     await expect(page.getByText('Withdrawn from review', {exact:true})).toBeVisible();
+    await expect(page.getByText('Private approval evidence')).toHaveCount(0);
     await expect(page.getByRole('button', {name:'Submit for private review'})).toHaveCount(0);
     await expect(page.getByRole('button', {name:'Open private preview'})).toHaveCount(0);
     expect(actions[0]).toBe('review_status');
