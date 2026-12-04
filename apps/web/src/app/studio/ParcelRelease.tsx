@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { MarketplaceDraft } from './MarketplaceDraft';
+import { MarketplaceReview, type ReviewCandidate } from './MarketplaceReview';
 import { request, StudioError } from './request';
 
 function releasePhases(noun: 'game' | 'greeting' | 'project') {
@@ -16,13 +17,15 @@ function releasePhases(noun: 'game' | 'greeting' | 'project') {
 type Release = { state: keyof ReturnType<typeof releasePhases>; receiptId: string | null; revision: number;
   submissionId: string; artifactDigest: string | null; parcelUrl: string; marketplaceDraftAvailable?: boolean };
 
-export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting' }: {
+export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting', savedCandidate }: {
   noun?: 'game' | 'greeting' | 'project';
   jobId: string; submissionId: string; artifact: string; onError: (reason: unknown) => void;
+  savedCandidate?: ReviewCandidate;
 }) {
   const phases = releasePhases(noun);
   const [release, setRelease] = useState<Release | null>(null);
   const [failure, setFailure] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const [opening, setOpening] = useState(false);
   const pendingPreview = useRef<AbortController | null>(null);
   const [retry, setRetry] = useState(0);
@@ -34,16 +37,19 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
     let sequence = 0;
     async function load() {
       const generation = ++sequence;
-      setFailure(false);
       try {
         const next = await request<Release>(base + '/release-state');
         if (generation !== sequence) return;
         if (next.submissionId !== submissionId || (next.artifactDigest !== artifact &&
           !(next.state === 'unplayed' && next.artifactDigest === null))) throw new StudioError('stale_submission', 409);
-        setRelease(next);
+        setRelease(next); setFailure(false); setBlocked(false);
       } catch (reason) {
         if (generation !== sequence) return;
-        setRelease(null); setFailure(true);
+        setRelease(null);
+        if (reason instanceof StudioError && reason.code === 'release_blocked') {
+          setBlocked(true); setFailure(false); return;
+        }
+        setBlocked(false); setFailure(true);
         if (reason instanceof StudioError && [401, 403, 404, 409].includes(reason.status)) onError(reason);
       }
     }
@@ -74,7 +80,9 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
     }
   }
   return <section aria-labelledby="parcel-release"><h2 id="parcel-release">84 Meadowbrook Dr</h2>
-    {!release && <p role="status">{failure ? `Multyverz could not confirm the status of this ${noun}.` : `Checking this ${noun} in Multyverz…`}</p>}
+    {!release && <p role="status">{blocked ? 'Playback is blocked for this version.' :
+      failure ? `Multyverz could not confirm the status of this ${noun}.` : `Checking this ${noun} in Multyverz…`}</p>}
+    {blocked && <button onClick={() => setRetry(n => n + 1)}>Check again</button>}
     {failure && <><button onClick={() => setRetry(n => n + 1)}>Check again</button>
       <button disabled={opening} onClick={() => void openPreview()}>Open private preview</button></>}
     {release && <><p role="status">{release.marketplaceDraftAvailable && release.state === 'played'
@@ -89,7 +97,8 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
       {release?.receiptId && <p>Multyverz receipt <code>{release.receiptId}</code></p>}
     </details>
     {release?.marketplaceDraftAvailable && release.state !== 'unplayed' && release.submissionId === submissionId &&
-      release.artifactDigest === artifact && <MarketplaceDraft key={jobId + submissionId + artifact}
-        jobId={jobId} submissionId={submissionId} artifactDigest={artifact} />}
+      release.artifactDigest === artifact ? <MarketplaceDraft key={jobId + submissionId + artifact}
+        jobId={jobId} submissionId={submissionId} artifactDigest={artifact} savedCandidate={savedCandidate} /> :
+        (blocked || failure || release) && savedCandidate && <MarketplaceReview candidate={savedCandidate} canSubmit={false} />}
   </section>;
 }

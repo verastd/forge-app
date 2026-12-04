@@ -1,6 +1,43 @@
 import { expect, test } from '@playwright/test';
 import { signInAs } from './helpers/session';
 
+for (const current of [true, false]) {
+  test(`a publisher can withdraw a quarantined ${current ? 'current' : 'archived'} game from its receipt`, async ({ page, baseURL }) => {
+    const job = 'a'.repeat(32), submission = 'b'.repeat(32), artifact = 'sha256:' + 'c'.repeat(64);
+    const candidate = { draftId: '99b69066-75ad-42ca-a21e-b98011d3c65a', jobId: job, submissionId: submission,
+      artifactDigest: artifact, projectId: 'project-1', resultDigest: 'sha256:' + 'd'.repeat(64) };
+    await signInAs(page.context(), baseURL!, { sub: '5104001', login: 'studio-owner' });
+    const path = '**/bff/studio/jobs/' + job;
+    await page.route(path + '?submissionId=' + submission, route => route.fulfill({ json: {
+      jobId: job, submissionId: submission, current, lookupMarketplaceDraft: !current,
+      state: 'preview_requested', validation: { artifactDigest: artifact }, marketplaceReview: candidate,
+    } }));
+    await page.route(path + '/release-state', route => route.fulfill({ status: 409, json: {error:'release_blocked'} }));
+    const actions: string[] = [];
+    let withdrawn = false;
+    await page.route(path + '/marketplace-draft', route => {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({draftId: candidate.draftId, submissionId: submission, artifactDigest: artifact});
+      actions.push(body.action);
+      if (body.action === 'withdraw_review') {
+        expect(body.expectedRevision).toBe(1);
+        withdrawn = true;
+      }
+      return route.fulfill({json: {...candidate, revision: withdrawn ? 2 : 1, status: withdrawn ? 'withdrawn' : 'submitted',
+        reason: null, receiptId: withdrawn ? 'review-2' : 'review-1', nextActor: withdrawn ? 'creator' : 'reviewer'}});
+    });
+    await page.goto('/studio/receipts/' + job + '/' + submission);
+    if (current) await expect(page.getByText('Playback is blocked for this version.')).toBeVisible();
+    await page.getByRole('button', {name:'Withdraw from review'}).click();
+    await expect(page.getByText('Withdrawn from review', {exact:true})).toBeVisible();
+    await expect(page.getByRole('button', {name:'Submit for private review'})).toHaveCount(0);
+    await expect(page.getByRole('button', {name:'Open private preview'})).toHaveCount(0);
+    expect(actions[0]).toBe('review_status');
+    expect(actions.at(-1)).toBe('review_status');
+    expect(actions.filter(action => action !== 'review_status')).toEqual(['withdraw_review']);
+  });
+}
+
 test('the played receipt opens a prefill and saves only on the creator’s explicit action', async ({ page, baseURL }) => {
   const job = 'a'.repeat(32), submission = 'b'.repeat(32), artifact = 'sha256:' + 'c'.repeat(64);
   await signInAs(page.context(), baseURL!, { sub: '5104001', login: 'studio-owner' });

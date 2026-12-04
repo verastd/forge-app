@@ -85,9 +85,11 @@ def callback_refusal(response: httpx.Response, path: str) -> ApiError:
             if response.status_code == 410 and path == "/api/forge/studio/redeem":
                 if code in ("handoff_used", "handoff_expired"):
                     return fail(410, code)
-            if (response.status_code == 409 and path == "/api/forge/studio/release-state"
-                    and code == "digest_changed"):
-                return fail(409, "stale_submission")
+            if response.status_code == 409 and path == "/api/forge/studio/release-state":
+                if code == "digest_changed":
+                    return fail(409, "stale_submission")
+                if code == "release_blocked":
+                    return fail(409, "release_blocked")
     return fail(503, "integration_unavailable")
 
 

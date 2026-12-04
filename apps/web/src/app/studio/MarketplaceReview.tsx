@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
 
-type Candidate = { draftId: string; projectId: string; jobId: string; submissionId: string; artifactDigest: string; resultDigest: string };
+export type ReviewCandidate = { draftId: string; projectId: string; jobId: string; submissionId: string; artifactDigest: string; resultDigest: string };
 type Action = 'review_status' | 'submit_review' | 'withdraw_review';
 const labels = {
   private_draft: 'Saved privately',
@@ -12,7 +12,7 @@ const labels = {
   changes_requested: 'Changes requested',
   withdrawn: 'Withdrawn from review',
 };
-type Status = Candidate & {
+type Status = ReviewCandidate & {
   status: keyof typeof labels; revision: number; receiptId: string | null; reason: string | null;
   nextActor: 'creator' | 'reviewer';
 };
@@ -24,7 +24,7 @@ const explanations = {
   withdrawn: 'This version has left the private review queue.',
 };
 
-export function MarketplaceReview({ candidate, archived }: { candidate: Candidate; archived: boolean }) {
+export function MarketplaceReview({ candidate, canSubmit }: { candidate: ReviewCandidate; canSubmit: boolean }) {
   const { draftId, projectId, jobId, submissionId, artifactDigest, resultDigest } = candidate;
   const [review, setReview] = useState<Status | null>(null);
   const [error, setError] = useState('');
@@ -68,6 +68,8 @@ export function MarketplaceReview({ candidate, archived }: { candidate: Candidat
         setReview(null);
       if (reason instanceof StudioError && reason.code === 'marketplace_review_unavailable') {
         setError('Private review is unavailable for this draft.');
+      } else if (reason instanceof StudioError && reason.code === 'release_blocked') {
+        setError('Multyverz has blocked submission for this version. You can still refresh its review status.');
       } else if (reason instanceof StudioError && reason.status === 409) {
         setError('The review or game version changed. Refresh its status before taking another action.');
       } else {
@@ -88,10 +90,10 @@ export function MarketplaceReview({ candidate, archived }: { candidate: Candidat
   return <section aria-label="Private review">
     <h4>Private review</h4>
     {review && <><p role="status">{labels[review.status]}</p>
-      <p>{archived && maySubmit ? 'This receipt is for a previous version of the game.' : explanations[review.status]}</p>
+      {(!maySubmit || canSubmit) && <p>{explanations[review.status]}</p>}
       {review.reason && <div><h5>Reviewer feedback</h5><p>{review.reason}</p></div>}
       {review.receiptId && <p>Review receipt <code>{review.receiptId}</code> · Revision {review.revision}</p>}
-      {maySubmit ? !archived && <button type="button" disabled={busy} onClick={() => void run('submit_review', review.revision)}>
+      {maySubmit ? canSubmit && <button type="button" disabled={busy} onClick={() => void run('submit_review', review.revision)}>
         Submit for private review</button> :
         <button type="button" disabled={busy} onClick={() => void run('withdraw_review', review.revision)}>Withdraw from review</button>}
     </>}

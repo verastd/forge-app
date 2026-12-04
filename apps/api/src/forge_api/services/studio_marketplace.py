@@ -9,7 +9,7 @@ from forge_api.services import studio
 from forge_api.services import studio_host as host
 from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB
-from forge_api.services.studio_contract import Digest, Doc, Ref, Wire, fail
+from forge_api.services.studio_contract import Digest, Doc, Ref, Wire, fail, pack
 from forge_api.services.studio_references import read_reference
 
 CALLBACK = "/api/forge/studio/marketplace-draft"
@@ -152,11 +152,6 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
     result = validation["result"]
     if result["submittedBy"] != member:
         raise fail(403, "creator_submission_required")
-    release = host.release_state(binding, data)
-    if release["state"] == "unplayed":
-        raise fail(409, "play_required")
-    if not release.get("marketplaceDraftAvailable"):
-        raise fail(503, "marketplace_draft_unavailable")
     manifest = data["signedManifest"]["manifest"]
     coordinates = {
         "projectId": manifest["projectId"],
@@ -166,12 +161,21 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
         "resultDigest": validation["resultDigest"],
     }
     candidate = {**coordinates, "checks": result["checks"], "capabilities": result["capabilities"]}
-    info = {
-        **candidate,
-        "playbackState": release["state"],
-        "acceptance": manifest["acceptance"],
-        "assetRights": read_reference(data, "assetRights"),
-    }
+    # The host authorizes these two actions against the saved receipt even during quarantine.
+    info: Doc = {}
+    if body.action not in ("review_status", "withdraw_review"):
+        release = host.release_state(binding, data)
+        if release["state"] == "unplayed":
+            raise fail(409, "play_required")
+        if not release.get("marketplaceDraftAvailable"):
+            raise fail(503, "marketplace_draft_unavailable")
+        if not lifecycle:
+            info = {
+                **candidate,
+                "playbackState": release["state"],
+                "acceptance": manifest["acceptance"],
+                "assetRights": read_reference(data, "assetRights"),
+            }
     request: Doc = {
         **coordinates,
         "schemaVersion": 1,
@@ -188,7 +192,7 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
         if isinstance(body, ReviewChange):
             request.update(requestId=body.requestId, expectedRevision=body.expectedRevision)
 
-    def check_current() -> None:
+    def check_current(draft_id: str | None = None) -> None:
         with db.transaction():
             studio.fence(db, member, binding, until)
             current = selected_submission()
@@ -197,6 +201,20 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
                 != validation["resultDigest"]
             ):
                 raise fail(409, "stale_submission")
+            if draft_id is None or current.get("marketplaceDraftId") == draft_id:
+                return
+            if "marketplaceDraftId" in current:
+                raise fail(503, "marketplace_review_unavailable")
+            # Keep only the host-confirmed locator in the encrypted submission. Every
+            # subsequent status read or change still goes through the host.
+            current["marketplaceDraftId"] = draft_id
+            if studio.load(db, job_id)["job"]["currentSubmissionId"] == body.submissionId:
+                studio.save(db, current)
+            else:
+                db.execute(
+                    "UPDATE studio_attempts SET content=? WHERE job=? AND submission=?",
+                    (pack(job_id, current), job_id, body.submissionId),
+                )
 
     check_current()
     try:
@@ -221,10 +239,12 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
                 "dataAccess": "none",
             },
         }
-    check_current()
     if isinstance(body, (ReviewStatus, ReviewChange)):
-        return review_receipt(answer, coordinates, body)
+        reviewed = review_receipt(answer, coordinates, body)
+        check_current(body.draftId)
+        return reviewed
     saved = saved_receipt(answer, candidate)
     if isinstance(body, Create) and saved["listing"] != body.listing.model_dump():
         raise fail(409, "marketplace_draft_conflict")
+    check_current(saved["draftId"])
     return {**info, **saved, **({"reviewEnabled": True} if reviews else {})}

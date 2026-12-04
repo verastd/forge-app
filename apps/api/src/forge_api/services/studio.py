@@ -412,13 +412,22 @@ def submission_status(db: StateDB, member: str, job_id: str, submission: str | N
         if "validation" in data:
             result["validation"] = data["validation"]
         if (
-            not result["current"]
-            and host.marketplace_reviews_enabled()
+            host.marketplace_reviews_enabled()
             and data.get("projectType") == "signal-run"
             and data.get("validation", {}).get("status") == "passed"
             and data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy") == member
         ):
-            result["lookupMarketplaceDraft"] = True
+            if not result["current"]:
+                result["lookupMarketplaceDraft"] = True
+            if "marketplaceDraftId" in data:
+                result["marketplaceReview"] = {
+                    "draftId": data["marketplaceDraftId"],
+                    "jobId": job_id,
+                    "projectId": data["signedManifest"]["manifest"]["projectId"],
+                    "submissionId": job["currentSubmissionId"],
+                    "artifactDigest": data["validation"]["artifactDigest"],
+                    "resultDigest": data["validationEnvelope"]["resultDigest"],
+                }
         return result
 
     return change(db, member, job_id, "draft", describe)
@@ -636,7 +645,13 @@ def revise(
             "INSERT INTO studio_attempts VALUES (?,?,?)", (job_id, parent, pack(job_id, data))
         )
         data.update(parentSubmissionId=parent, draftRevision=1)
-        for field in ("signedReceipt", "validationEnvelope", "validation", "finalize"):
+        for field in (
+            "signedReceipt",
+            "validationEnvelope",
+            "validation",
+            "finalize",
+            "marketplaceDraftId",
+        ):
             data.pop(field, None)
         job.update(state="drafting", currentSubmissionId=new_id())
         save(db, data)

@@ -381,3 +381,78 @@ def test_unsupported_or_unacknowledged_transition(game, client, monkeypatch):
     reopen = post({"action": "prepare"}).json()
     assert reopen["state"] == "private_draft" and "reviewEnabled" not in reopen
     assert len(calls) == 1
+
+
+def test_original_draft_id_recovers_legacy_archived_receipt(game, client, monkeypatch):
+    post, saved, _, _ = enable_saved_game(game, client, monkeypatch)
+    route, owner, _, target, _ = game
+    db = get_state_db()
+    old = studio.load(db, saved["jobId"])
+    del old["marketplaceDraftId"]
+    studio.save(db, old)
+    client.post(
+        route + "/revise", headers=owner, json={"parentSubmissionId": target["submissionId"]}
+    ).raise_for_status()
+    original = {"submissionId": target["submissionId"]}
+    assert "marketplaceReview" not in client.get(route, params=original, headers=owner).json()
+    monkeypatch.setattr(host, "release_state", lambda *_: pytest.fail("unexpected playback check"))
+    post({"action": "review_status", "draftId": saved["draftId"]}).raise_for_status()
+    assert client.get(route, params=original, headers=owner).json()["marketplaceReview"] == {
+        k: saved[k]
+        for k in ("draftId", "jobId", "submissionId", "projectId", "artifactDigest", "resultDigest")
+    }
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_quarantine_keeps_only_owner_receipt_access(game, client, monkeypatch, archived):
+    post, saved, receipt, calls = enable_saved_game(game, client, monkeypatch)
+    route, owner, other, target, _ = game
+    original = {"submissionId": target["submissionId"]}
+    status = {"action": "review_status", "draftId": saved["draftId"]}
+    mutation = {**status, "requestId": str(uuid4()), "expectedRevision": 1}
+    receipt.update(
+        status="submitted",
+        receiptId=str(uuid4()),
+        revision=1,
+        nextActor="reviewer",
+        updatedAt="2026-12-04T12:01:00Z",
+    )
+    if archived:
+        revised = client.post(
+            route + "/revise",
+            headers=owner,
+            json={
+                "parentSubmissionId": target["submissionId"],
+            },
+        ).json()
+        assert "marketplaceReview" not in client.get(route, headers=owner, params=revised).json()
+    candidate = client.get(route, params=original, headers=owner).json()["marketplaceReview"]
+    assert candidate == {k: saved[k] for k in candidate}
+    assert candidate["draftId"] == saved["draftId"]
+    assert client.get(route, params=original, headers=other).status_code == 404
+
+    real = host.call
+
+    def quarantined(path, request):
+        if path.endswith("/release-state"):
+            raise host.callback_refusal(
+                httpx.Response(409, json={"error": "release_blocked"}), path
+            )
+        return real(path, request)
+
+    monkeypatch.setattr(host, "call", quarantined)
+    assert post({**mutation, "action": "submit_review"}).json()["error"] == (
+        "stale_submission" if archived else "release_blocked"
+    )
+    assert post(status, other).status_code == 404
+    assert post({**mutation, "action": "withdraw_review"}, other).status_code == 404
+    assert post({**status, "artifactDigest": "sha256:" + "0" * 64}).status_code == 409
+    assert not calls
+    assert post(status).json()["status"] == "submitted"
+    receipt.update(status="withdrawn", revision=2, nextActor="creator", receiptId=str(uuid4()))
+    assert post({**mutation, "action": "withdraw_review"}).json()["revision"] == 2
+    assert post(status).json()["status"] == "withdrawn"
+    assert [r["action"] for r in calls] == ["review_status", "withdraw_review", "review_status"]
+    monkeypatch.setattr(host, "call", lambda path, body: proof(body["operation"], ownerEpoch="new"))
+    assert post(status).status_code == 403
+    assert post({**mutation, "action": "withdraw_review"}).status_code == 403

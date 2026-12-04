@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
-import { MarketplaceReview } from './MarketplaceReview';
+import { MarketplaceReview, type ReviewCandidate } from './MarketplaceReview';
 
 type Listing = {
   title: string; summary: string; version: string; assetUse: string; ownership: string; license: string;
@@ -28,11 +28,12 @@ const messages: Record<string, string> = {
   marketplace_listing_invalid: 'Check the listing fields and free pilot terms.',
   marketplace_draft_missing: 'There is no saved Marketplace draft for this version.',
   marketplace_candidate_unavailable: 'This version is unavailable for Marketplace review.',
+  release_blocked: 'Multyverz has blocked playback and new review submissions for this version.',
   entitlement_revoked: 'Your current property access does not allow this action.',
 };
 
-export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived = false }: {
-  jobId: string; submissionId: string; artifactDigest: string; archived?: boolean;
+export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived = false, savedCandidate }: {
+  jobId: string; submissionId: string; artifactDigest: string; archived?: boolean; savedCandidate?: ReviewCandidate;
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,7 +63,7 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (reason instanceof StudioError && ([401, 403, 404].includes(reason.status) ||
-        ['stale_submission', 'play_required', 'marketplace_candidate_unavailable'].includes(reason.code))) setReview(null);
+        ['stale_submission', 'play_required', 'marketplace_candidate_unavailable', 'release_blocked'].includes(reason.code))) setReview(null);
       setError((reason instanceof StudioError && messages[reason.code]) || 'The private Marketplace draft is unavailable. Try again.');
     } finally {
       pending.current = null;
@@ -70,6 +71,8 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived
     }
   }
   const saved = review?.state === 'private_draft';
+  const candidate = saved && review.reviewEnabled && review.draftId
+    ? { ...review, draftId: review.draftId } : savedCandidate;
   return <section aria-label="Marketplace review draft">
     {!review && <button disabled={busy} onClick={() => void open(false)}>{archived ? 'Check for a saved Marketplace draft' : 'Prepare a private Marketplace draft'}</button>}
     {error && <p role="alert">{error} {review && <button disabled={busy} onClick={() => void open(false)}>Reopen draft</button>}</p>}
@@ -94,8 +97,7 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived
         {saved ? <p role="status">Private draft reference <code>{review.draftId}</code></p>
           : <button disabled={busy} type="submit">Save private review draft</button>}
       </form>
-      {saved && review.reviewEnabled && review.draftId &&
-        <MarketplaceReview key={review.draftId} candidate={{ ...review, draftId: review.draftId }} archived={archived} />}
     </>}
+    {candidate && <MarketplaceReview key={candidate.draftId} candidate={candidate} canSubmit={!archived} />}
   </section>;
 }
