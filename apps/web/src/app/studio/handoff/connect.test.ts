@@ -55,4 +55,17 @@ describe('explicit property consent', () => {
     }
     expect(forward).toHaveBeenCalledOnce();
   });
+
+  it('forwards the private draft action only as an authenticated Studio request', async () => {
+    const id = 'a'.repeat(32);
+    const path = ['jobs', id, 'marketplace-draft'];
+    const ctx = { params: Promise.resolve({ path }) };
+    const url = 'https://studio.example/bff/studio/' + path.join('/');
+    expect((await GET(new NextRequest(url), ctx)).status).toBe(404);
+    forward.mockResolvedValueOnce(Response.json({ state: 'prefill' }));
+    expect((await POST(new NextRequest(url, { method: 'POST' }), ctx)).ok).toBe(true);
+    expect(forward).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      identity: 'required', method: 'POST', upstreamPath: '/api/studio/' + path.join('/'),
+    }));
+  });
 });

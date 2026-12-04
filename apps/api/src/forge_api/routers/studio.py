@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 from pydantic import Field
 
-from forge_api.services import flags, studio
+from forge_api.services import flags, studio, studio_marketplace
 from forge_api.services.identity import Identity, require_any_identity
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import Digest, Doc, Finalize, ProjectPins, Ref, Wire, fail
@@ -105,3 +105,10 @@ def preview(job_id: str, actor: Member, db: DB, body: PreviewTarget | None = Non
 @router.get("/jobs/{job_id}/release-state")
 def release_state(job_id: str, actor: Member, db: DB) -> Doc:
     return studio.release_state(db, actor.member_id, job_id)
+
+
+@router.post("/jobs/{job_id}/marketplace-draft")
+def marketplace_draft(
+    job_id: str, body: studio_marketplace.Prepare | studio_marketplace.Create, actor: Member, db: DB
+) -> Doc:
+    return studio_marketplace.review_draft(db, actor.member_id, job_id, body)

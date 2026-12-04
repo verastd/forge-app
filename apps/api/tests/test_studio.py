@@ -321,19 +321,7 @@ def test_malformed_or_expired_authority_fails_closed(patch):
     assert failure.value.status_code == 503
 
 
-@pytest.mark.parametrize("project_type", [None, "signal-run"])
-def test_signed_worker_result_cannot_move_between_jobs(
-    client, setup, monkeypatch, tmp_path, project_type
-):
-    from .studio_game_helpers import install_game
-
-    owner, _ = setup
-    if project_type:
-        install_game(monkeypatch, tmp_path)
-    route = job(client, owner, project_type=project_type)
-    data = client.get(route, headers=owner).json()
-    request = finalize_body(data)
-    data["signedReceipt"] = client.post(route + "/finalize", headers=owner, json=request).json()
+def worker_evidence(data, project_type, monkeypatch):
     receipt = data["signedReceipt"]["receipt"]
     manifest = data["signedManifest"]["manifest"]
     content = b"<p>Hello</p>"
@@ -413,6 +401,25 @@ def test_signed_worker_result_cannot_move_between_jobs(
             .rstrip("="),
         }
 
+    return body, sign
+
+
+@pytest.mark.parametrize("project_type", [None, "signal-run"])
+def test_signed_worker_result_cannot_move_between_jobs(
+    client, setup, monkeypatch, tmp_path, project_type
+):
+    from .studio_game_helpers import install_game
+
+    owner, _ = setup
+    if project_type:
+        install_game(monkeypatch, tmp_path)
+    route = job(client, owner, project_type=project_type)
+    data = client.get(route, headers=owner).json()
+    request = finalize_body(data)
+    data["signedReceipt"] = client.post(route + "/finalize", headers=owner, json=request).json()
+    receipt = data["signedReceipt"]["receipt"]
+    body, sign = worker_evidence(data, project_type, monkeypatch)
+    candidate = body["candidate"]
     envelope = sign(body)
     if project_type:
         for patch in (

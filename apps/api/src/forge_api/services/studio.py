@@ -634,15 +634,7 @@ def revise(
     return change(db, member, job_id, "draft", apply)
 
 
-def playable(
-    db: StateDB,
-    member: str,
-    job_id: str,
-    submission: str | None = None,
-    artifact: str | None = None,
-) -> Doc:
-    binding, until = authorized(db, member, job_id, "preview")
-    data = load(db, job_id)
+def check_preview_target(data: Doc, submission: str | None, artifact: str | None) -> None:
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
     if data.get("projectType") == "signal-run":
@@ -658,6 +650,18 @@ def playable(
         or artifact != data["validation"]["artifactDigest"]
     ):
         raise fail(409, "stale_submission")
+
+
+def playable(
+    db: StateDB,
+    member: str,
+    job_id: str,
+    submission: str | None = None,
+    artifact: str | None = None,
+) -> Doc:
+    binding, until = authorized(db, member, job_id, "preview")
+    data = load(db, job_id)
+    check_preview_target(data, submission, artifact)
     fence(db, member, binding, until)
     url = host.preview(binding, data)
     with db.transaction():
@@ -678,6 +682,8 @@ def release_state(
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
     answer = host.release_state(binding, data)
+    if data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy") != member:
+        answer.pop("marketplaceDraftAvailable", None)
     with db.transaction():
         fence(db, member, binding, until)
         if load(db, job_id)["job"]["currentSubmissionId"] != data["job"]["currentSubmissionId"]:

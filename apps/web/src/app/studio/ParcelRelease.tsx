@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { MarketplaceDraft } from './MarketplaceDraft';
 import { request, StudioError } from './request';
 
 function releasePhases(noun: 'game' | 'greeting' | 'project') {
@@ -13,7 +14,7 @@ function releasePhases(noun: 'game' | 'greeting' | 'project') {
   };
 }
 type Release = { state: keyof ReturnType<typeof releasePhases>; receiptId: string | null; revision: number;
-  submissionId: string; artifactDigest: string | null; parcelUrl: string };
+  submissionId: string; artifactDigest: string | null; parcelUrl: string; marketplaceDraftAvailable?: boolean };
 
 export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting' }: {
   noun?: 'game' | 'greeting' | 'project';
@@ -33,7 +34,7 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
     let sequence = 0;
     async function load() {
       const generation = ++sequence;
-      setRelease(null); setFailure(false);
+      setFailure(false);
       try {
         const next = await request<Release>(base + '/release-state');
         if (generation !== sequence) return;
@@ -42,7 +43,7 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
         setRelease(next);
       } catch (reason) {
         if (generation !== sequence) return;
-        setFailure(true);
+        setRelease(null); setFailure(true);
         if (reason instanceof StudioError && [401, 403, 404, 409].includes(reason.status)) onError(reason);
       }
     }
@@ -76,14 +77,19 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
     {!release && <p role="status">{failure ? `Multyverz could not confirm the status of this ${noun}.` : `Checking this ${noun} in Multyverz…`}</p>}
     {failure && <><button onClick={() => setRetry(n => n + 1)}>Check again</button>
       <button disabled={opening} onClick={() => void openPreview()}>Open private preview</button></>}
-    {release && <><p role="status">{phases[release.state].label}</p>
+    {release && <><p role="status">{release.marketplaceDraftAvailable && release.state === 'played'
+      ? 'Played privately' : phases[release.state].label}</p>
       {release.state === 'active' || release.state === 'superseded'
         ? <a href={release.parcelUrl} referrerPolicy="no-referrer">{phases[release.state].action}</a>
-        : <button disabled={opening} onClick={() => void openPreview()}>{phases[release.state].action}</button>}
+        : <button disabled={opening} onClick={() => void openPreview()}>{release.marketplaceDraftAvailable && release.state === 'played'
+          ? 'Play this version again' : phases[release.state].action}</button>}
     </>}
     <details><summary>Build details</summary><p>Validated artifact <code>{artifact}</code></p>
       {release && <p>Property revision {release.revision}</p>}
       {release?.receiptId && <p>Multyverz receipt <code>{release.receiptId}</code></p>}
     </details>
+    {release?.marketplaceDraftAvailable && release.state !== 'unplayed' && release.submissionId === submissionId &&
+      release.artifactDigest === artifact && <MarketplaceDraft key={jobId + submissionId + artifact}
+        jobId={jobId} submissionId={submissionId} artifactDigest={artifact} />}
   </section>;
 }
