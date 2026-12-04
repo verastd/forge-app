@@ -100,10 +100,11 @@ def _jobs(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
                 lambda data: {
                     "propertyName": "84 Meadowbrook Dr",
                     "jobIds": [data["job"]["jobId"]],
+                    "projects": [studio.project_info(job_id, data.get("projectType", "greeting"))],
                 },
             )
         )
-    return _query(lambda: studio.overview(ctx.db, ctx.identity.member_id))
+    return _query(lambda: studio.overview(ctx.db, ctx.identity.member_id, include_catalog=False))
 
 
 def _manifest(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
@@ -115,11 +116,17 @@ def _manifest(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
 
 
 def _reference(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-    return _query(
-        lambda: read_reference(
-            ctx.db, ctx.identity.member_id, ReferenceRequest.model_validate(args)
+    def run() -> dict[str, Any]:
+        request = ReferenceRequest.model_validate(args)
+        return studio.change(
+            ctx.db,
+            ctx.identity.member_id,
+            request.jobId,
+            "context",
+            lambda data: read_reference(data, request.section),
         )
-    )
+
+    return _query(run)
 
 
 TOOLS = (
@@ -133,6 +140,7 @@ TOOLS = (
             "properties": {
                 "propertyName": {"type": "string"},
                 "jobIds": {"type": "array", "items": {"type": "string"}},
+                "projects": {"type": "array", "items": {"type": "object"}},
             },
             "required": ["propertyName", "jobIds"],
         },

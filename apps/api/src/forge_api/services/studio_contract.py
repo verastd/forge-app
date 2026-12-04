@@ -7,7 +7,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -35,6 +35,40 @@ class Pin(Wire):
     id: Ref
     revisionId: Ref
     digest: Digest
+
+
+class ProjectPins(Wire):
+    template: Pin
+    validationProfile: Pin
+
+
+class ProjectType(NamedTuple):
+    label: str
+    starter_env: str
+    references_env: str
+    release: ProjectPins | Literal["installed-greeting"] | None
+    build_check: str
+    plugin_id: str | None = None
+
+
+# Promote a type only after its package, validator and host preview work together.
+PROJECT_TYPES = {
+    "greeting": ProjectType(
+        "Parcel greeting",
+        "FORGE_STUDIO_STARTER",
+        "FORGE_STUDIO_CREATOR_REFERENCES",
+        "installed-greeting",
+        "greetingBuild",
+    ),
+    "signal-run": ProjectType(
+        "Signal Run",
+        "FORGE_STUDIO_SIGNAL_RUN_STARTER",
+        "FORGE_STUDIO_SIGNAL_RUN_REFERENCES",
+        None,
+        "gameBuild",
+        "signal-run",
+    ),
+}
 
 
 class Starter(Wire):
@@ -177,11 +211,24 @@ def check_edit(path: str, policy: Doc, existing: dict[str, str]) -> None:
             raise fail(422, "invalid_path")
 
 
-def starter_for(property_id: str) -> Starter:
+def starter_for(property_id: str, project_type: ProjectType) -> Starter:
     try:
-        starter = Starter.model_validate_json(Path(os.environ["FORGE_STUDIO_STARTER"]).read_bytes())
+        starter_file = Path(os.environ[project_type.starter_env])
+        starter = Starter.model_validate_json(starter_file.read_bytes())
         if starter.propertyId != property_id:
             raise fail(403, "property_outside_pilot")
+        release = project_type.release
+        if isinstance(release, ProjectPins) and (
+            starter.template != release.template
+            or starter.validationProfile != release.validationProfile
+        ):
+            raise ValueError
+        game_template = starter.template.id == "forge.signal-run.template"
+        game_profile = starter.validationProfile.id == "forge.browser.signal-run"
+        if game_template != game_profile or game_profile != (
+            project_type.plugin_id == "signal-run"
+        ):
+            raise ValueError
         for root in starter.writeRoots:
             validate_path(root)
         if not set(starter.extensions) <= {".js", ".css", ".json", ".html", ".ts", ".txt", ".md"}:

@@ -7,8 +7,8 @@ import { claudeChatUrl, claudeConnectors, claudeConnectUrl } from '../../lib/cre
 const grantSchema = ConnectedAgentSchema.pick({ id: true, scopes: true, clientName: true, redirectHost: true });
 type Grant = ReturnType<typeof grantSchema.parse>;
 
-export function CreatorSetup({ origin, job, submission, login, draft }: {
-  origin: string; job: string; submission: string; login: string; draft: boolean;
+export function CreatorSetup({ origin, job, submission, login, draft, name }: {
+  origin: string; job: string; submission: string; login: string; draft: boolean; name?: string;
 }) {
   const [agents, setAgents] = useState<Grant[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -79,12 +79,12 @@ export function CreatorSetup({ origin, job, submission, login, draft }: {
     {failed ? <p role="alert">Studio could not check Claude access.</p>
       : agents === null ? <p role="status">Checking Claude access…</p>
       : connected ? <>
-        <a href={claudeChatUrl(job, submission, draft)} target="_blank" rel="noreferrer">Open in Claude</a>
+        <a href={claudeChatUrl(job, submission, draft, name)} target="_blank" rel="noreferrer">Open in Claude</a>
         <p>{draft ? 'Send the opening message, then describe your change.' : 'Review this submission in Claude or ask for a private update.'}</p>
       </> : <>
-        <a href={claudeConnectUrl(origin, job)} target="_blank" rel="noreferrer">Connect to Claude</a>
+        <a href={claudeConnectUrl(origin, job, name)} target="_blank" rel="noreferrer">Connect to Claude</a>
         <p>Approve access as <strong>{login}</strong>, then return here to open the project in Claude.</p>
-        <p>Already added Forge to Claude? <a href={claudeConnectors} target="_blank" rel="noreferrer">Reconnect in Claude</a> and choose Connect on your existing connector.</p>
+        <p>Already added this project to Claude? <a href={claudeConnectors} target="_blank" rel="noreferrer">Reconnect in Claude</a> and choose Connect on its connector.</p>
       </>}
     {message && <p role="status">{message}</p>}
     {(failed || (agents !== null && !connected)) && <button onClick={() => setRefresh(n => n + 1)}>Check connections</button>}

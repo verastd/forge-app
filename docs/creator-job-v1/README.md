@@ -6,6 +6,14 @@ The JSON Schema defines five wire documents. The synthetic fixture contains an e
 
 For the deployed staging revision, owner release controls and private submission updates, see the [Meadowbrook integration guide](meadowbrook-integration.md#staging-baseline).
 
+### Selecting a private project type
+
+After an ownership check, `GET /api/studio/jobs` returns existing `projects` and the `projectTypes` available to create on that parcel. Each option has an `id`, a display `label`, and `pins` containing the complete template and validation-profile identities (ID, revision ID and SHA-256 digest). Studio sends the selected ID as `projectType` and those pins as `expectedPins` alongside the brief in `POST /api/studio/jobs`. If the offered pins changed, the API returns `409 project_profile_changed` so the owner can review the current choice.
+
+One job per type can be created or resumed for a member, parcel and ownership epoch. An omitted type selects the existing greeting flow. Each job keeps its original signed manifest and source. The receipt binds the selected validation profile and manifest digest. Claude connects to the selected job and attempt using the existing owner-scoped handoff.
+
+Signal Run is withheld from creation until the supported package, validator and host preview have been verified together. Its private package supplies a property-bound starter and a reference bundle with six `resources` entries (`sdk`, `template`, `context`, `assetRights`, `validationProfile`, `hostPolicy`). Each entry contains `id`, `revisionId` and the complete `document` used to compute its signed pin. Studio verifies the six pins and keeps the author-facing fields with the job. The expected plugin ID is `signal-run` and the validator must sign a passing `gameBuild` check for that job’s pins and receipt. Preview and placement use the existing host authorization flow.
+
 | Document | Producer and lifetime | What the consumer can rely on |
 | --- | --- | --- |
 | `job` | Forge App on an explicit Studio create action. The project ID survives revisions. | The current attempt and state at `stateRevision`. A missing current submission or receipt means none is linked. An `awaiting_context` job may lack a manifest. Every execution-ready job has one. |

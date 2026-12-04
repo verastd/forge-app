@@ -7,12 +7,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from forge_api.services import studio
 from forge_api.services.errors import ApiError
-from forge_api.services.state import StateDB
 from forge_api.services.studio_contract import (
+    PROJECT_TYPES,
     Doc,
     Pin,
+    ProjectType,
+    Starter,
     Wire,
     canonical,
     check_edit,
@@ -100,35 +101,149 @@ _VIEWS: dict[Section, type[AuthorFields]] = {
     "assetRights": AssetRights,
     "hostPolicy": HostPolicy,
 }
+
+
+class GameContext(AuthorFields):
+    runtime: str
+    input: list[str]
+    capabilities: list[str]
+
+
+class GameSDK(AuthorFields):
+    protocol: str
+    viewId: str
+    externalLibraries: list[str]
+
+
+class SourceFile(AuthorFields):
+    path: str
+    bytes: int
+    digest: str
+
+
+class GameAssets(AuthorFields):
+    starterSource: list[SourceFile]
+    externalAssets: list[str]
+
+
+class Range(AuthorFields):
+    minimum: int
+    maximum: int | str
+
+
+class SignalSequence(AuthorFields):
+    choices: list[str]
+    minItems: int
+    maxItems: int
+
+
+class GameRules(AuthorFields):
+    sequence: SignalSequence
+    pointsPerHit: Range
+    targetScore: Range
+    maxSourceBytes: int
+
+
+class GameProfile(AuthorFields):
+    acceptance: list[str]
+    capabilities: list[str]
+    entry: str
+    filePolicy: FilePolicy
+    hostProtocol: str
+    rules: GameRules
+
+
+class GameHost(AuthorFields):
+    pluginId: str
+    entry: str
+    maxEntryBytes: int
+    capabilities: list[str]
+    sandbox: list[str]
+
+
+_GAME_VIEWS: dict[Section, type[AuthorFields]] = {
+    "context": GameContext,
+    "template": Template,
+    "validationProfile": GameProfile,
+    "sdk": GameSDK,
+    "assetRights": GameAssets,
+    "hostPolicy": GameHost,
+}
 _MAX_BUNDLE = 1024 * 1024
 
 
-def read_reference(db: StateDB, member: str, request: ReferenceRequest) -> Doc:
-    def resolve(data: Doc) -> Doc:
-        manifest = data["signedManifest"]["manifest"]
-        section = request.section
-        try:
-            # Only the operator selects this local file. The caller selects an enum, never a path.
-            with Path(os.environ["FORGE_STUDIO_CREATOR_REFERENCES"]).open("rb") as stream:
-                raw = stream.read(_MAX_BUNDLE + 1)
-            if len(raw) > _MAX_BUNDLE:
-                raise ValueError
-            record = json.loads(raw)["resources"][section]
-            document = record["document"]
-            pin = Pin(id=record["id"], revisionId=record["revisionId"], digest=doc_hash(document))
-            if pin.model_dump() != manifest[section]:
-                raise ValueError
-            view = _VIEWS[section].model_validate(document)
-            if isinstance(view, Template):
-                inventory(view.source, manifest["limits"])
-                for path in view.source:
-                    validate_path(path)
-                    check_edit(path, manifest["filePolicy"], view.source)
-            visible = view.model_dump()
-            if len(canonical(visible)) > min(32768, manifest["limits"]["maxReadBytes"]):
-                raise ValueError
-        except (ApiError, KeyError, OSError, ValueError, TypeError, RecursionError) as exc:
-            raise fail(503, "project_reference_unavailable") from exc
-        return {"section": section, "sourcePin": pin.model_dump(), "authorFields": visible}
+def load_resources(profile: ProjectType) -> Doc:
+    try:
+        with Path(os.environ[profile.references_env]).open("rb") as stream:
+            raw = stream.read(_MAX_BUNDLE + 1)
+        if len(raw) > _MAX_BUNDLE:
+            raise ValueError
+        resources: Doc = json.loads(raw)["resources"]
+        return resources
+    except (KeyError, OSError, ValueError, TypeError, RecursionError) as exc:
+        raise fail(503, "project_reference_unavailable") from exc
 
-    return studio.change(db, member, request.jobId, "context", resolve)
+
+def author_reference(
+    resources: Doc,
+    section: Section,
+    expected_pin: Doc,
+    model: type[AuthorFields],
+    file_policy: Doc,
+    limits: Doc,
+) -> Doc:
+    try:
+        record = resources[section]
+        document = record["document"]
+        pin = Pin(id=record["id"], revisionId=record["revisionId"], digest=doc_hash(document))
+        if pin.model_dump() != expected_pin:
+            raise ValueError
+        view = model.model_validate(document)
+        if isinstance(view, Template):
+            inventory(view.source, limits)
+            for path in view.source:
+                validate_path(path)
+                check_edit(path, file_policy, view.source)
+        visible = view.model_dump()
+        if len(canonical(visible)) > min(32768, limits.get("maxReadBytes", 32768)):
+            raise ValueError
+        return {"section": section, "sourcePin": pin.model_dump(), "authorFields": visible}
+    except (ApiError, KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise fail(503, "project_reference_unavailable") from exc
+
+
+def game_references(starter: Starter, profile: ProjectType) -> Doc:
+    """Keep the verified author views with the private job across package replacements."""
+    resources = load_resources(profile)
+    package = starter.model_dump()
+    policy = {k: package[k] for k in ("writeRoots", "extensions", "requiredPaths")}
+    result: Doc = {
+        section: author_reference(resources, section, package[section], model, policy, {})
+        for section, model in _GAME_VIEWS.items()
+    }
+    template = result["template"]["authorFields"]
+    if template != {
+        "source": starter.source,
+        "filePolicy": policy,
+        "acceptance": starter.acceptance,
+    }:
+        raise fail(503, "project_reference_unavailable")
+    return result
+
+
+def read_reference(data: Doc, section: Section) -> Doc:
+    manifest = data["signedManifest"]["manifest"]
+    if "authorReferences" in data:
+        saved: Doc = data["authorReferences"][section]
+        if saved["sourcePin"] != manifest[section]:
+            raise fail(503, "project_reference_unavailable")
+        return saved
+    profile = PROJECT_TYPES[data.get("projectType", "greeting")]
+    return author_reference(
+        load_resources(profile),
+        section,
+        manifest[section],
+        _VIEWS[section],
+        manifest["filePolicy"],
+        manifest["limits"],
+    )

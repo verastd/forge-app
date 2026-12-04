@@ -10,9 +10,13 @@ from forge_api.services import studio_host as host
 from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB, register_schema
 from forge_api.services.studio_contract import (
+    PROJECT_TYPES,
     Doc,
     DraftState,
     Finalize,
+    ProjectPins,
+    ProjectType,
+    Starter,
     check_draft,
     check_edit,
     digest,
@@ -27,6 +31,11 @@ from forge_api.services.studio_contract import (
     unpack,
     validate_path,
 )
+from forge_api.services.studio_references import game_references
+
+_JOB_COLUMNS = """id TEXT PRIMARY KEY, member TEXT NOT NULL, property TEXT NOT NULL,
+    epoch TEXT NOT NULL, content BLOB NOT NULL, project_type TEXT NOT NULL DEFAULT 'greeting',
+    UNIQUE(member,property,epoch,project_type)"""
 
 register_schema(
     "creator_studio_v1",
@@ -34,9 +43,7 @@ register_schema(
         """CREATE TABLE IF NOT EXISTS studio_links (
         member TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE, property TEXT NOT NULL,
         epoch TEXT NOT NULL, binding TEXT NOT NULL)""",
-        """CREATE TABLE IF NOT EXISTS studio_jobs (
-        id TEXT PRIMARY KEY, member TEXT NOT NULL, property TEXT NOT NULL, epoch TEXT NOT NULL,
-        content BLOB NOT NULL, UNIQUE(member,property,epoch))""",
+        f"CREATE TABLE IF NOT EXISTS studio_jobs ({_JOB_COLUMNS})",
         """CREATE TABLE IF NOT EXISTS studio_handoffs (
             digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS studio_outbox (
@@ -133,37 +140,140 @@ def fence(db: StateDB, member: str, binding: Doc, until: float) -> None:
         raise fail(403, "entitlement_expired")
 
 
-def overview(db: StateDB, member: str) -> Doc:
+def stored_type_column(db: StateDB) -> str:
+    columns = db.query_all("PRAGMA table_info(studio_jobs)")
+    return "project_type" if any(c["name"] == "project_type" for c in columns) else "'greeting'"
+
+
+def prepare_project_jobs(db: StateDB) -> None:
+    """Upgrade the original one-job-per-parcel index inside the caller's write transaction."""
+    db.execute(f"CREATE TABLE studio_jobs_typed ({_JOB_COLUMNS})")
+    db.execute(
+        "INSERT INTO studio_jobs_typed (id,member,property,epoch,content) "
+        "SELECT id,member,property,epoch,content FROM studio_jobs"
+    )
+    db.execute("DROP TABLE studio_jobs")
+    db.execute("ALTER TABLE studio_jobs_typed RENAME TO studio_jobs")
+
+
+def project_info(job_id: str, project_type: str) -> Doc:
+    profile = PROJECT_TYPES.get(project_type)
+    return {
+        "jobId": job_id,
+        "projectType": project_type,
+        "label": profile.label if profile else project_type,
+    }
+
+
+def installed_package(property_id: str, profile: ProjectType) -> tuple[Starter, Doc | None]:
+    starter = starter_for(property_id, profile)
+    refs = game_references(starter, profile) if profile.plugin_id == "signal-run" else None
+    return starter, refs
+
+
+def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
     binding = binding_for(db, member)
     until = host.recheck(binding, "context")
     with db.transaction():
         fence(db, member, binding, until)
+        type_column = stored_type_column(db)
         rows = db.query_all(
-            "SELECT id FROM studio_jobs WHERE member=? AND property=? AND epoch=?",
+            f"SELECT id,{type_column} AS project_type FROM studio_jobs "
+            "WHERE member=? AND property=? AND epoch=? "
+            "ORDER BY rowid",
             (member, binding["propertyRef"], binding["ownerEpoch"]),
         )
-    return {"propertyName": "84 Meadowbrook Dr", "jobIds": [r["id"] for r in rows]}
+        projects = [project_info(row["id"], row["project_type"]) for row in rows]
+        result = {
+            "propertyName": "84 Meadowbrook Dr",
+            "jobIds": [r["id"] for r in rows],
+            "projects": projects,
+        }
+        if not include_catalog:
+            return result
+        existing = {row["project_type"] for row in rows}
+        options = []
+        for key, profile in PROJECT_TYPES.items():
+            if profile.release is None or key in existing:
+                continue
+            try:
+                starter, _ = installed_package(binding["propertyRef"], profile)
+            except ApiError as exc:
+                if exc.payload.get("error") in {
+                    "starter_unavailable",
+                    "property_outside_pilot",
+                    "project_reference_unavailable",
+                }:
+                    continue
+                raise
+            options.append(
+                {
+                    "id": key,
+                    "label": profile.label,
+                    "pins": ProjectPins(
+                        template=starter.template, validationProfile=starter.validationProfile
+                    ).model_dump(),
+                }
+            )
+        fence(db, member, binding, until)
+    return {**result, "projectTypes": options}
 
 
-def create(db: StateDB, member: str, brief: str) -> Doc:
+def create(
+    db: StateDB,
+    member: str,
+    brief: str,
+    project_type: str = "greeting",
+    expected: ProjectPins | None = None,
+) -> Doc:
     binding = binding_for(db, member)
     until = host.recheck(binding, "draft")
     args = (member, binding["propertyRef"], binding["ownerEpoch"])
     with db.transaction():
         fence(db, member, binding, until)
+        profile = PROJECT_TYPES.get(project_type)
+        if profile is None or profile.release is None:
+            raise fail(422, "unsupported_project_type")
+        type_column = stored_type_column(db)
         row = db.query_one(
-            "SELECT id FROM studio_jobs WHERE member=? AND property=? AND epoch=?", args
+            "SELECT id FROM studio_jobs WHERE member=? AND property=? "
+            f"AND epoch=? AND {type_column}=?",
+            (*args, project_type),
         )
         if row:
+            if expected:
+                manifest = load(db, row["id"])["signedManifest"]["manifest"]
+                if any(manifest[k] != v for k, v in expected.model_dump().items()):
+                    raise fail(409, "project_profile_changed")
+            fence(db, member, binding, until)
             return {"jobId": row["id"]}
+        starter, refs = installed_package(binding["propertyRef"], profile)
+        if expected and (
+            expected.template != starter.template
+            or expected.validationProfile != starter.validationProfile
+        ):
+            raise fail(409, "project_profile_changed")
         tenant = "owner-" + hashlib.sha256(binding["subjectRef"].encode()).hexdigest()
-        data = start_job(
-            starter_for(binding["propertyRef"]), member, tenant, binding["ownerEpoch"], brief
-        )
+        data = start_job(starter, member, tenant, binding["ownerEpoch"], brief)
+        data["projectType"] = project_type
+        if refs is not None:
+            data["authorReferences"] = refs
         job_id = data["job"]["jobId"]
-        db.execute(
-            "INSERT INTO studio_jobs VALUES (?,?,?,?,?)", (job_id, *args, pack(job_id, data))
-        )
+        values = (job_id, *args, pack(job_id, data))
+        if project_type == "greeting":
+            db.execute(
+                "INSERT INTO studio_jobs (id,member,property,epoch,content) VALUES (?,?,?,?,?)",
+                values,
+            )
+        else:
+            if type_column != "project_type":
+                prepare_project_jobs(db)
+            db.execute(
+                "INSERT INTO studio_jobs (id,member,property,epoch,content,project_type) "
+                "VALUES (?,?,?,?,?,?)",
+                (*values, project_type),
+            )
+        fence(db, member, binding, until)
         return {"jobId": job_id}
 
 
@@ -201,6 +311,7 @@ def read(db: StateDB, member: str, job_id: str) -> Doc:
         data = load(db, job_id)
     inv = inventory(data["source"], data["signedManifest"]["manifest"]["limits"])
     return {
+        "projectType": data.get("projectType", "greeting"),
         **{
             k: data[k]
             for k in (

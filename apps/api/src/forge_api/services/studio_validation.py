@@ -15,6 +15,7 @@ from forge_api.services import studio_host as host
 from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import (
+    PROJECT_TYPES,
     Doc,
     canonical,
     doc_hash,
@@ -91,11 +92,12 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             }
         c = body["candidate"]
         files = c["inventory"]["files"]
+        profile = PROJECT_TYPES[data.get("projectType", "greeting")]
         if (
             body["status"] != "passed"
             or body["diagnostics"]
-            or checks.get("greetingBuild") != "passed"
-            or c["pluginId"] != os.environ["FORGE_STUDIO_PLUGIN_ID"]
+            or checks.get(profile.build_check) != "passed"
+            or c["pluginId"] != (profile.plugin_id or os.environ["FORGE_STUDIO_PLUGIN_ID"])
             or c["entry"] != "index.html"
             or c["mediaType"] != "text/html; charset=utf-8"
             or len(files) != 1

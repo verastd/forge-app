@@ -9,6 +9,7 @@ import { handoffRecovery } from '../../lib/studio-errors';
 import styles from './studio.module.css';
 
 type Status = {
+  projectType?: string;
   job: { jobId: string; state: string; manifestDigest: string; currentSubmissionId: string };
   signedManifest: { manifest: { brief: string; base: { revisionId: string } } };
   source: Record<string, string>;
@@ -19,7 +20,18 @@ type Status = {
   signedReceipt?: { receipt: { receiptId: string; fileCount: number } };
   validation?: { status: string; artifactDigest?: string; diagnostics?: { message: string }[] };
 };
-type Parcel = { propertyName: string; jobIds: string[] };
+type Pin = { id: string; revisionId: string; digest: string };
+type ProjectType = { id: string; label: string; pins: { template: Pin; validationProfile: Pin } };
+type Parcel = {
+  propertyName: string; jobIds: string[];
+  projects?: { jobId: string; projectType: string; label: string }[];
+  projectTypes?: ProjectType[];
+};
+
+function selectedJob(parcel: Parcel) {
+  const id = new URLSearchParams(window.location.hash.slice(1)).get('project');
+  return id && parcel.jobIds.includes(id) ? id : parcel.jobIds[0];
+}
 
 const messages: Record<string, string> = {
   not_found: 'Connect your Multyverz property to start a private Studio project.',
@@ -40,6 +52,8 @@ const messages: Record<string, string> = {
   source_limit: 'This file exceeds the text submission limit.',
   preview_pending: 'The preview is still being prepared.',
   preview_unavailable: 'The host could not open the preview. You can try again.',
+  unsupported_project_type: 'This project type is unavailable. Refresh to see the available types.',
+  project_profile_changed: 'The starter changed. Refresh and review your project type before creating it.',
 };
 const states: Record<string, string> = {
   drafting: 'Draft', submitted: 'Submitted · waiting for validation', validating: 'Validating',
@@ -54,6 +68,8 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
   const [path, setPath] = useState('src/main.js');
   const [text, setText] = useState('');
   const [brief, setBrief] = useState('');
+  const [typeId, setTypeId] = useState('');
+  const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState<ReturnType<typeof handoffRecovery>>(null);
@@ -74,7 +90,7 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
 
   function receive(data: Status, prefer = 'src/main.js') {
     const selected = prefer in data.source ? prefer : Object.keys(data.source)[0] ?? prefer;
-    setItem(data); setPath(selected); setText(data.source[selected] ?? '');
+    setItem(data); setPath(selected); setText(data.source[selected] ?? ''); setCreating(false);
   }
   const report = useCallback((reason: unknown) => {
     const action = reason instanceof StudioError
@@ -87,10 +103,16 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
     setError(reason instanceof StudioError && messages[reason.code]
       || 'Studio could not complete this request. Check the connection and try again.');
   }, []);
-  async function refresh() {
+  async function refresh(preferred?: string) {
     const p = await request<Parcel>('jobs');
+    const id = preferred ?? selectedJob(p);
+    const next = id ? await request<Status>('jobs/' + id) : null;
     setParcel(p);
-    if (p.jobIds[0]) receive(await request<Status>('jobs/' + p.jobIds[0]), path);
+    if (next) receive(next, path);
+    else { setItem(null); setText(''); }
+  }
+  function rememberJob(id: string) {
+    window.history.replaceState(window.history.state, '', '#project=' + encodeURIComponent(id));
   }
   useEffect(() => {
     if (handoff) return;
@@ -98,7 +120,8 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
     void (async () => {
       try {
         const p = await request<Parcel>('jobs');
-        const data = p.jobIds[0] ? await request<Status>('jobs/' + p.jobIds[0]) : null;
+        const id = selectedJob(p);
+        const data = id ? await request<Status>('jobs/' + id) : null;
         if (active) { setParcel(p); if (data) receive(data); }
       } catch (reason) { if (active) report(reason); }
     })();
@@ -111,6 +134,9 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
   }
   const base = 'jobs/' + item?.job.jobId;
   const dirty = !!item && text !== item.source[path];
+  const choices = parcel?.projectTypes;
+  const choice = choices?.find(entry => entry.id === typeId) ?? choices?.[0];
+  const showForm = !item || creating;
   return <main className={styles.studio}>
     <header><h1>Private Creator Studio</h1>{parcel && <p>{parcel.propertyName}</p>}</header>
     {error && <p role="alert">{error}</p>}
@@ -122,19 +148,40 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
         stopHandoff.current?.(); stopHandoff.current = null; setWaitingForOwner(false);
       }}>Cancel</button>}
     </section>}
+    {!connect && parcel?.projects && (parcel.projects.length > 1 ||
+      (parcel.projects.length > 0 && !!choices?.length)) && <>
+      <label htmlFor="project">Private project</label>
+      <select id="project" value={showForm ? '' : item.job.jobId} disabled={busy || dirty}
+        onChange={event => {
+          const id = event.target.value;
+          if (!id) { setCreating(true); return; }
+          void run(async () => { receive(await request<Status>('jobs/' + id)); rememberJob(id); });
+        }}>
+        {parcel.projects.map(p => <option key={p.jobId} value={p.jobId}>{p.label}</option>)}
+        {!!choices?.length && <option value="">New private project</option>}
+      </select>
+    </>}
     {connect ? <section><h2>Connect your property</h2><p>Link the parcel selected in Multyverz to your Forge account, {login}.</p>
       <button disabled={busy} onClick={() => void run(async () => {
         await request('connect', 'POST'); setConnect(false); await refresh();
       })}>Connect this property</button></section>
-      : !item && parcel ? <form onSubmit={event => { event.preventDefault(); void run(async () => {
-        const { jobId } = await request<{ jobId: string }>('jobs', 'POST', { brief });
-        receive(await request<Status>('jobs/' + jobId));
-      }); }}><label htmlFor="brief">What should your parcel greeting say or do?</label>
+      : showForm && parcel && (choice || !choices) ? <form onSubmit={event => { event.preventDefault(); void run(async () => {
+        const selection = choice ? { projectType: choice.id, expectedPins: choice.pins } : {};
+        const { jobId } = await request<{ jobId: string }>('jobs', 'POST', { brief, ...selection });
+        await refresh(jobId); rememberJob(jobId); setBrief(''); setTypeId('');
+      }); }}>
+        {choices && <><label htmlFor="project-type">Project type</label>
+          <select id="project-type" value={choice?.id} disabled={busy} onChange={e => setTypeId(e.target.value)}>
+            {choices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select></>}
+        <label htmlFor="brief">What should your project do?</label>
         <textarea id="brief" required maxLength={4000} value={brief} onChange={e => setBrief(e.target.value)} />
-        <button disabled={busy || !brief.trim()}>Create private project</button></form> : null}
-    {item && <section><h2>{item.signedManifest.manifest.brief}</h2>
+        <button disabled={busy || !brief.trim()}>Create private project</button></form>
+      : showForm && parcel && <p>No project types are available for this property right now.</p>}
+    {item && !creating && <section><h2>{item.signedManifest.manifest.brief}</h2>
       <p role="status">{states[item.job.state] ?? item.job.state}</p>
       {connectorOrigin && <CreatorSetup key={item.job.currentSubmissionId} origin={connectorOrigin} job={item.job.jobId}
+        name={item.projectType === 'signal-run' ? 'Forge Studio Signal Run' : undefined}
         submission={item.job.currentSubmissionId} login={login} draft={item.job.state === 'drafting' || item.job.state === 'validation_rejected'} />}
       {item.job.state === 'drafting' && <>
         <label htmlFor="file">Project file</label><select id="file" value={path} disabled={busy || dirty} onChange={e => {
@@ -165,6 +212,7 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
       {item.signedReceipt && <details><summary>Submission receipt</summary><p><code>{item.signedReceipt.receipt.receiptId}</code> · {item.signedReceipt.receipt.fileCount} files</p></details>}
       {item.validation?.diagnostics?.map((d, i) => <p key={i}>{d.message}</p>)}
       {item.job.state === 'preview_requested' && item.validation?.artifactDigest && <ParcelRelease
+        noun={item.projectType === 'signal-run' ? 'game' : 'greeting'}
         key={item.job.currentSubmissionId} jobId={item.job.jobId} submissionId={item.job.currentSubmissionId}
         artifact={item.validation.artifactDigest} onError={report} />}
       {(item.job.state === 'validation_rejected' || item.job.state === 'preview_requested') && <button disabled={busy} onClick={() => void run(async () => {

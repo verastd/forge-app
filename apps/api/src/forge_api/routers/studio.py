@@ -8,7 +8,7 @@ from pydantic import Field
 from forge_api.services import flags, studio
 from forge_api.services.identity import Identity, require_any_identity
 from forge_api.services.state import StateDB, get_state_db
-from forge_api.services.studio_contract import Digest, Doc, Finalize, Ref, Wire, fail
+from forge_api.services.studio_contract import Digest, Doc, Finalize, ProjectPins, Ref, Wire, fail
 
 
 def gate(response: Response) -> None:
@@ -28,6 +28,8 @@ class Handoff(Wire):
 
 class NewJob(Wire):
     brief: str = Field(min_length=1, max_length=4000)
+    projectType: Ref = "greeting"
+    expectedPins: ProjectPins | None = None
 
 
 class Edit(Wire):
@@ -62,7 +64,7 @@ def create(body: NewJob, actor: Member, db: DB) -> Doc:
     brief = body.brief.strip()
     if not brief:
         raise fail(422, "brief_required")
-    return studio.create(db, actor.member_id, brief)
+    return studio.create(db, actor.member_id, brief, body.projectType, body.expectedPins)
 
 
 @router.get("/jobs/{job_id}")

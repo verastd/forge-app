@@ -92,9 +92,12 @@ def setup(monkeypatch, tmp_path, auth_headers):
     return owner, other
 
 
-def job(client, owner):
+def job(client, owner, *, project_type=None):
     assert client.post(ROUTE + "/connect", headers=owner, json={"code": CODE}).status_code == 200
-    req = client.post(ROUTE + "/jobs", headers=owner, json={"brief": "Display a parcel greeting."})
+    body = {"brief": "Display a parcel greeting."}
+    if project_type:
+        body.update(projectType=project_type, brief="Play a round.")
+    req = client.post(ROUTE + "/jobs", headers=owner, json=body)
     assert req.status_code == 200
     return ROUTE + "/jobs/" + req.json()["jobId"]
 
@@ -318,10 +321,16 @@ def test_malformed_or_expired_authority_fails_closed(patch):
     assert failure.value.status_code == 503
 
 
-def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatch):
+@pytest.mark.parametrize("project_type", [None, "signal-run"])
+def test_signed_worker_result_cannot_move_between_jobs(
+    client, setup, monkeypatch, tmp_path, project_type
+):
+    from .studio_game_helpers import install_game
 
     owner, _ = setup
-    route = job(client, owner)
+    if project_type:
+        install_game(monkeypatch, tmp_path)
+    route = job(client, owner, project_type=project_type)
     data = client.get(route, headers=owner).json()
     request = finalize_body(data)
     data["signedReceipt"] = client.post(route + "/finalize", headers=owner, json=request).json()
@@ -332,7 +341,7 @@ def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatc
     output = {"type": "forge.validator.artifact-inventory.v1", "files": [artifact]}
     candidate = {
         "entry": "index.html",
-        "pluginId": "local-plugin",
+        "pluginId": "signal-run" if project_type else "local-plugin",
         "mediaType": "text/html; charset=utf-8",
         "artifactDigest": artifact["digest"],
         "inventory": output,
@@ -373,7 +382,13 @@ def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatc
         "profileImplementationDigest": receipt["validationProfileDigest"],
         "status": "passed",
         "checks": dict.fromkeys(
-            ["studioSeal", "sourceInventory", "pinnedPolicy", "greetingBuild"], "passed"
+            [
+                "studioSeal",
+                "sourceInventory",
+                "pinnedPolicy",
+                "gameBuild" if project_type else "greetingBuild",
+            ],
+            "passed",
         ),
         "candidate": candidate,
         "diagnostics": [],
@@ -389,6 +404,12 @@ def test_signed_worker_result_cannot_move_between_jobs(client, setup, monkeypatc
         }
 
     envelope = sign(body)
+    wrong_build = "greetingBuild" if project_type else "gameBuild"
+    wrong_checks = dict.fromkeys(
+        ["studioSeal", "sourceInventory", "pinnedPolicy", wrong_build], "passed"
+    )
+    with pytest.raises(ApiError):
+        validator.verify(data, sign({**body, "checks": wrong_checks}))
     with pytest.raises(ApiError):
         validator.verify(data, sign({**body, "jobId": "another-job"}))
     with pytest.raises(ApiError):

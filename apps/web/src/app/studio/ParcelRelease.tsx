@@ -3,19 +3,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
 
-const phases = {
-  unplayed: { label: 'Ready to try privately', action: 'Try this greeting at 84 Meadowbrook Dr' },
-  played: { label: 'Tried privately · awaiting your approval', action: 'Review for 84 Meadowbrook Dr' },
-  approved: { label: 'Approved · ready to go live', action: 'Review before going live at 84 Meadowbrook Dr' },
-  active: { label: 'This greeting is live', action: 'Manage the live greeting at 84 Meadowbrook Dr' },
-  superseded: { label: 'This greeting was previously live', action: 'See the live greeting at 84 Meadowbrook Dr' },
-};
-type Release = { state: keyof typeof phases; receiptId: string | null; revision: number;
+function releasePhases(noun: 'game' | 'greeting') {
+  return {
+    unplayed: { label: 'Ready to try privately', action: `Try this ${noun} at 84 Meadowbrook Dr` },
+    played: { label: 'Tried privately · awaiting your approval', action: 'Review for 84 Meadowbrook Dr' },
+    approved: { label: 'Approved · ready to go live', action: 'Review before going live at 84 Meadowbrook Dr' },
+    active: { label: `This ${noun} is live`, action: `Manage the live ${noun} at 84 Meadowbrook Dr` },
+    superseded: { label: `This ${noun} was previously live`, action: 'See the live project at 84 Meadowbrook Dr' },
+  };
+}
+type Release = { state: keyof ReturnType<typeof releasePhases>; receiptId: string | null; revision: number;
   submissionId: string; artifactDigest: string | null; parcelUrl: string };
 
-export function ParcelRelease({ jobId, submissionId, artifact, onError }: {
+export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting' }: {
+  noun?: 'game' | 'greeting';
   jobId: string; submissionId: string; artifact: string; onError: (reason: unknown) => void;
 }) {
+  const phases = releasePhases(noun);
   const [release, setRelease] = useState<Release | null>(null);
   const [failure, setFailure] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -69,7 +73,7 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError }: {
     }
   }
   return <section aria-labelledby="parcel-release"><h2 id="parcel-release">84 Meadowbrook Dr</h2>
-    {!release && <p role="status">{failure ? 'Multyverz could not confirm the status of this greeting.' : 'Checking this greeting in Multyverz…'}</p>}
+    {!release && <p role="status">{failure ? `Multyverz could not confirm the status of this ${noun}.` : `Checking this ${noun} in Multyverz…`}</p>}
     {failure && <><button onClick={() => setRetry(n => n + 1)}>Check again</button>
       <button disabled={opening} onClick={() => void openPreview()}>Open private preview</button></>}
     {release && <><p role="status">{phases[release.state].label}</p>

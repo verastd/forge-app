@@ -6,6 +6,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
 from fastapi.testclient import TestClient
 
 from forge_api.services import studio, studio_host
@@ -15,10 +16,12 @@ from forge_api.studio_staging import app
 
 from .conftest import USER_LOGIN, USER_SUB
 from .oauth_helpers import CLAUDE_CALLBACK, authorize_params, new_pkce, query_of
+from .studio_game_helpers import install_game
 from .test_studio import job, observed, proof, setup  # noqa: F401
 
 
-def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("project_type", [None, "signal-run"])
+def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch, tmp_path, project_type):  # noqa: F811
     owner, second = setup
     client = TestClient(app)
     monkeypatch.setenv("FORGE_FLAGS_JSON", '{"creator_studio":true,"github_signin":true}')
@@ -28,7 +31,9 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     monkeypatch.setenv("FORGE_STUDIO_WEB_ORIGIN", web)
     monkeypatch.setenv("FORGE_STUDIO_CREATOR_OAUTH_SECRET", "test-job-connector-v1-" * 3)
     monkeypatch.setenv("FORGE_STUDIO_CONNECTOR_SUBMIT", "1")
-    route = job(client, owner)
+    if project_type:
+        install_game(monkeypatch, tmp_path)
+    route = job(client, owner, project_type=project_type)
     job_id = route.split("/")[-1]
     lane = "/creator/" + job_id
     resource = origin + lane + "/mcp"
@@ -113,6 +118,22 @@ def test_job_scoped_native_flow(setup, assertion_secret, monkeypatch):  # noqa: 
     locator = {"jobId": job_id}
     assert call("list_jobs", {})["structuredContent"]["jobIds"] == [job_id]
     assert call("get_job_manifest", {"jobId": "b" * 32})["isError"]
+    if project_type:
+        manifest = call("get_job_manifest", locator)["structuredContent"]["manifest"]
+        (tmp_path / "game-refs.json").unlink()
+        for section in (
+            "context",
+            "sdk",
+            "template",
+            "validationProfile",
+            "assetRights",
+            "hostPolicy",
+        ):
+            ref = call("get_project_reference", {**locator, "section": section})[
+                "structuredContent"
+            ]
+            assert ref["sourcePin"] == manifest[section]
+            assert "operatorOnly" not in ref["authorFields"]
     status = call("get_submission_status", locator)["structuredContent"]
     target = status["files"][0]
     read = {**observed(status), "path": target["path"], "expectedDigest": target["digest"]}
