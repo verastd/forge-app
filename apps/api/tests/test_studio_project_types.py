@@ -3,16 +3,62 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from forge_api.services import studio
+from forge_api.services.errors import ApiError
 from forge_api.services.state import get_state_db, reset_state_db
-from forge_api.services.studio_contract import PROJECT_TYPES, pack
+from forge_api.services.studio_contract import PROJECT_TYPES, Finalize, ProjectPins, pack
 
 from .studio_game_helpers import install_game
 from .test_studio import CODE, ROUTE, finalize_body, job, setup  # noqa: F401
 
 
-def test_unreleased_and_uninstalled_types_cannot_be_selected(
+def test_staging_an_owner_bound_job_does_not_open_game_creation(
     client, setup, monkeypatch, tmp_path  # noqa: F811
+):
+    owner, other = setup
+    anchor = job(client, owner).split("/")[-1]
+    db = get_state_db()
+    member = db.query_one("SELECT member FROM studio_jobs WHERE id=?", (anchor,))["member"]
+    starter = install_game(monkeypatch, tmp_path, release=False)
+    pins = ProjectPins(template=starter["template"], validationProfile=starter["validationProfile"])
+    with pytest.raises(ApiError):
+        studio.stage_private_game(db, "different-member", anchor, pins)
+    consumer = tmp_path / "game-consumer.json"
+    original = consumer.read_bytes()
+    consumer.write_text(json.dumps({**json.loads(original), "pinsDigest": "sha256:" + "0" * 64}))
+    with pytest.raises(ApiError, match="game_package_unavailable"):
+        studio.stage_private_game(db, member, anchor, pins)
+    consumer.write_bytes(original)
+    staged = studio.stage_private_game(db, member, anchor, pins)
+    assert staged == studio.stage_private_game(db, member, anchor, pins)
+    data = studio.load(db, staged["jobId"])
+    assert data["job"]["createdBy"] == "studio-staging-operator"
+    assert data["job"]["state"] == "drafting" and "signedReceipt" not in data
+    assert data["gameConsumer"] == json.loads(original)
+    jobs = ROUTE + "/jobs"
+    assert client.get(jobs + "/" + staged["jobId"], headers=other).status_code == 404
+    assert client.get(jobs, headers=owner).json()["projectTypes"] == []
+    req = client.post(jobs, headers=owner, json={"brief": "Game", "projectType": "signal-run"})
+    assert req.status_code == 422
+    for jid in (anchor, staged["jobId"]):
+        body = finalize_body(client.get(jobs + "/" + jid, headers=owner).json())
+        request = Finalize.model_validate(body)
+        if jid == anchor:
+            with pytest.raises(ApiError, match="pristine_staged_game_required"):
+                studio.finalize(db, member, jid, request, staging_starter=True)
+        else:
+            receipt = studio.finalize(db, member, jid, request, staging_starter=True)
+            assert receipt["receipt"]["submittedBy"] == "studio-staging-operator"
+            assert receipt == studio.finalize(db, member, jid, request, staging_starter=True)
+
+
+def test_unreleased_and_uninstalled_types_cannot_be_selected(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+    tmp_path,
 ):
     owner, _ = setup
     install_game(monkeypatch, tmp_path, release=False)

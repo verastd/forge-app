@@ -16,7 +16,9 @@ from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import (
     PROJECT_TYPES,
+    VALIDATION_PINS,
     Doc,
+    GameConsumer,
     canonical,
     doc_hash,
     env_key,
@@ -24,7 +26,7 @@ from forge_api.services.studio_contract import (
     inventory,
 )
 
-PINS = ("sdk", "template", "hostPolicy", "context", "assetRights", "validationProfile", "base")
+PINS = VALIDATION_PINS
 log = logging.getLogger(__name__)
 
 
@@ -79,6 +81,18 @@ def verify(data: Doc, envelope: Doc) -> Doc:
         ):
             raise ValueError
         checks = body["checks"]
+        game = data.get("projectType") == "signal-run"
+        if game:
+            consumer = GameConsumer.model_validate(data["gameConsumer"])
+            if (
+                doc_hash(body["pins"]) != consumer.pinsDigest
+                or body["profileImplementationDigest"] != consumer.profileImplementationDigest
+                or body["dependencyLockDigest"] != consumer.dependencyLockDigest
+                or checks.get("hostPreview") != "pending"
+                or "greetingBuild" in checks
+                or checks.get(consumer.buildCheck) != body["status"]
+            ):
+                raise ValueError
         if any(
             checks.get(k) != "passed" for k in ("studioSeal", "sourceInventory", "pinnedPolicy")
         ):
@@ -93,6 +107,18 @@ def verify(data: Doc, envelope: Doc) -> Doc:
         c = body["candidate"]
         files = c["inventory"]["files"]
         profile = PROJECT_TYPES[data.get("projectType", "greeting")]
+        if game:
+            policy = data["authorReferences"]["hostPolicy"]
+            if (
+                policy["sourcePin"] != m["hostPolicy"]
+                or policy["authorFields"]["pluginId"] != c["pluginId"]
+                or c["inventory"].get("type") != "forge.validator.output-inventory.v1"
+                or c["inventory"].get("schemaVersion") != "1.0"
+                or len(files) != 1
+                or type(files[0]["bytes"]) is not int
+                or not 0 < files[0]["bytes"] <= min(32768, policy["authorFields"]["maxEntryBytes"])
+            ):
+                raise ValueError
         if (
             body["status"] != "passed"
             or body["diagnostics"]

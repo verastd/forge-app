@@ -42,6 +42,13 @@ class ProjectPins(Wire):
     validationProfile: Pin
 
 
+class GameConsumer(Wire):
+    buildCheck: Literal["gameBuild"]
+    pinsDigest: Digest
+    profileImplementationDigest: Digest
+    dependencyLockDigest: Digest
+
+
 class ProjectType(NamedTuple):
     label: str
     starter_env: str
@@ -243,6 +250,45 @@ def starter_for(property_id: str, project_type: ProjectType) -> Starter:
         raise fail(503, "starter_unavailable") from exc
 
 
+def starter_base(starter: Starter) -> Doc:
+    return {
+        "kind": "starter",
+        "revisionId": starter.template.revisionId,
+        "inventoryDigest": doc_hash(inventory(starter.source)),
+    }
+
+
+VALIDATION_PINS = (
+    "sdk",
+    "template",
+    "hostPolicy",
+    "context",
+    "assetRights",
+    "validationProfile",
+    "base",
+)
+
+
+def game_consumer(starter: Starter) -> GameConsumer:
+    """Read the independently supplied expectations for this worker package."""
+    try:
+        with Path(os.environ["FORGE_STUDIO_SIGNAL_RUN_CONSUMER"]).open("rb") as stream:
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError
+        consumer = GameConsumer.model_validate_json(raw)
+        pins = starter.model_dump(include=set(VALIDATION_PINS))
+        pins["base"] = starter_base(starter)
+        if (
+            consumer.pinsDigest != doc_hash(pins)
+            or consumer.profileImplementationDigest != starter.validationProfile.digest
+        ):
+            raise ValueError
+        return consumer
+    except (OSError, ValueError, KeyError) as exc:
+        raise fail(503, "game_package_unavailable") from exc
+
+
 def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str) -> Doc:
     pins = starter.model_dump(
         include={
@@ -270,11 +316,7 @@ def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str)
             "propertyId": starter.propertyId,
             "ownershipEpoch": epoch,
             "brief": brief,
-            "base": {
-                "kind": "starter",
-                "revisionId": starter.template.revisionId,
-                "inventoryDigest": doc_hash(inventory(starter.source)),
-            },
+            "base": starter_base(starter),
             "filePolicy": {
                 "writeRoots": sorted(set(starter.writeRoots)),
                 "extensions": sorted(set(starter.extensions)),

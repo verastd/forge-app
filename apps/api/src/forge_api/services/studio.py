@@ -22,6 +22,7 @@ from forge_api.services.studio_contract import (
     digest,
     doc_hash,
     fail,
+    game_consumer,
     inventory,
     new_id,
     pack,
@@ -165,10 +166,13 @@ def project_info(job_id: str, project_type: str) -> Doc:
     }
 
 
-def installed_package(property_id: str, profile: ProjectType) -> tuple[Starter, Doc | None]:
+def installed_package(property_id: str, profile: ProjectType) -> tuple[Starter, Doc]:
     starter = starter_for(property_id, profile)
-    refs = game_references(starter, profile) if profile.plugin_id == "signal-run" else None
-    return starter, refs
+    evidence = {}
+    if profile.plugin_id == "signal-run":
+        evidence["authorReferences"] = game_references(starter, profile)
+        evidence["gameConsumer"] = game_consumer(starter).model_dump()
+    return starter, evidence
 
 
 def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
@@ -203,6 +207,7 @@ def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
                     "starter_unavailable",
                     "property_outside_pilot",
                     "project_reference_unavailable",
+                    "game_package_unavailable",
                 }:
                     continue
                 raise
@@ -227,13 +232,47 @@ def create(
     expected: ProjectPins | None = None,
 ) -> Doc:
     binding = binding_for(db, member)
+    profile = PROJECT_TYPES.get(project_type)
+    if profile is None or profile.release is None:
+        raise fail(422, "unsupported_project_type")
+    return _create(db, member, binding, brief, project_type, profile, expected, actor=member)
+
+
+def stage_private_game(db: StateDB, member: str, anchor_job: str, expected: ProjectPins) -> Doc:
+    """Operator-only provisioning from an existing private greeting; no HTTP or MCP entry."""
+    binding, until = authorized(db, member, anchor_job, "context")
+    with db.transaction():
+        fence(db, member, binding, until)
+        if load(db, anchor_job).get("projectType", "greeting") != "greeting":
+            raise fail(409, "greeting_anchor_required")
+    profile = PROJECT_TYPES["signal-run"]._replace(release=expected)
+    return _create(
+        db,
+        member,
+        binding,
+        "Signal Run",
+        "signal-run",
+        profile,
+        expected,
+        actor="studio-staging-operator",
+    )
+
+
+def _create(
+    db: StateDB,
+    member: str,
+    binding: Doc,
+    brief: str,
+    project_type: str,
+    profile: ProjectType,
+    expected: ProjectPins | None,
+    *,
+    actor: str,
+) -> Doc:
     until = host.recheck(binding, "draft")
     args = (member, binding["propertyRef"], binding["ownerEpoch"])
     with db.transaction():
         fence(db, member, binding, until)
-        profile = PROJECT_TYPES.get(project_type)
-        if profile is None or profile.release is None:
-            raise fail(422, "unsupported_project_type")
         type_column = stored_type_column(db)
         row = db.query_one(
             "SELECT id FROM studio_jobs WHERE member=? AND property=? "
@@ -247,17 +286,15 @@ def create(
                     raise fail(409, "project_profile_changed")
             fence(db, member, binding, until)
             return {"jobId": row["id"]}
-        starter, refs = installed_package(binding["propertyRef"], profile)
+        starter, evidence = installed_package(binding["propertyRef"], profile)
         if expected and (
             expected.template != starter.template
             or expected.validationProfile != starter.validationProfile
         ):
             raise fail(409, "project_profile_changed")
         tenant = "owner-" + hashlib.sha256(binding["subjectRef"].encode()).hexdigest()
-        data = start_job(starter, member, tenant, binding["ownerEpoch"], brief)
-        data["projectType"] = project_type
-        if refs is not None:
-            data["authorReferences"] = refs
+        data = start_job(starter, actor, tenant, binding["ownerEpoch"], brief)
+        data.update(projectType=project_type, **evidence)
         job_id = data["job"]["jobId"]
         values = (job_id, *args, pack(job_id, data))
         if project_type == "greeting":
@@ -483,8 +520,24 @@ def finalize(
     request: Finalize,
     *,
     channel: Literal["studio", "mcp"] = "studio",
+    staging_starter: bool = False,
 ) -> Doc:
     def apply(data: Doc) -> Doc:
+        actor = member
+        if staging_starter:
+            actor = "studio-staging-operator"
+            manifest = data["signedManifest"]["manifest"]
+            if (
+                data.get("projectType") != "signal-run"
+                or data["job"]["createdBy"] != actor
+                or data["draftRevision"] != 1
+                or "parentSubmissionId" in data
+                or channel != "studio"
+                or manifest["base"]["inventoryDigest"] != doc_hash(inventory(data["source"]))
+                or data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy", actor)
+                != actor
+            ):
+                raise fail(409, "pristine_staged_game_required")
         request_hash = doc_hash(request.model_dump())
         prior = db.query_one(
             "SELECT digest,job FROM studio_requests WHERE member=? AND request_key=?",
@@ -515,7 +568,7 @@ def finalize(
                 raise fail(409, "submission_sealed")
             if channel == "mcp":
                 count_connector_use(db, member, "finalize")
-            receipt = seal(data, request, member, channel)
+            receipt = seal(data, request, actor, channel)
             data["signedReceipt"], data["finalize"] = receipt, spec
             data["job"].update(state="submitted", latestReceiptId=receipt["receipt"]["receiptId"])
             db.execute(
@@ -592,11 +645,20 @@ def playable(
     data = load(db, job_id)
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
+    if data.get("projectType") == "signal-run":
+        from forge_api.services.studio_validation import verify
+
+        if submission is None or artifact is None:
+            raise fail(409, "stale_submission")
+        result = verify(data, data["validationEnvelope"])
+        if result["status"] != "passed" or result["artifactDigest"] != artifact:
+            raise fail(409, "stale_submission")
     if submission is not None and (
         submission != data["job"]["currentSubmissionId"]
         or artifact != data["validation"]["artifactDigest"]
     ):
         raise fail(409, "stale_submission")
+    fence(db, member, binding, until)
     url = host.preview(binding, data)
     with db.transaction():
         fence(db, member, binding, until)

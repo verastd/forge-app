@@ -338,7 +338,11 @@ def test_signed_worker_result_cannot_move_between_jobs(
     manifest = data["signedManifest"]["manifest"]
     content = b"<p>Hello</p>"
     artifact = inventory({"index.html": content.decode()})["files"][0]
-    output = {"type": "forge.validator.artifact-inventory.v1", "files": [artifact]}
+    output = {
+        "type": "forge.validator.output-inventory.v1",
+        "schemaVersion": "1.0",
+        "files": [artifact],
+    }
     candidate = {
         "entry": "index.html",
         "pluginId": "signal-run" if project_type else "local-plugin",
@@ -394,6 +398,12 @@ def test_signed_worker_result_cannot_move_between_jobs(
         "diagnostics": [],
     }
 
+    if project_type:
+        private = studio.load(get_state_db(), data["job"]["jobId"])
+        data.update({k: private[k] for k in ("gameConsumer", "authorReferences")})
+        body["dependencyLockDigest"] = doc_hash("test-worker-lock")
+        body["checks"]["hostPreview"] = "pending"
+
     def sign(result):
         return {
             "result": result,
@@ -404,6 +414,14 @@ def test_signed_worker_result_cannot_move_between_jobs(
         }
 
     envelope = sign(body)
+    if project_type:
+        for patch in (
+            {"dependencyLockDigest": doc_hash("unapproved")},
+            {"checks": {**body["checks"], "hostPreview": "passed"}},
+            {"checks": {**body["checks"], "greetingBuild": "passed"}},
+        ):
+            with pytest.raises(ApiError):
+                validator.verify(data, sign({**body, **patch}))
     wrong_build = "greetingBuild" if project_type else "gameBuild"
     wrong_checks = dict.fromkeys(
         ["studioSeal", "sourceInventory", "pinnedPolicy", wrong_build], "passed"
@@ -417,6 +435,8 @@ def test_signed_worker_result_cannot_move_between_jobs(
     assert validator.verify(data, envelope)["artifactDigest"] == candidate["artifactDigest"]
     rejected = {k: v for k, v in body.items() if k != "candidate"}
     rejected.update(status="rejected", diagnostics=[{"message": "Fix the label"}])
+    if project_type:
+        rejected["checks"] = {**body["checks"], "gameBuild": "rejected"}
     assert validator.verify(data, sign(rejected)) == {
         "status": "rejected",
         "diagnostics": [{"message": "Fix the label"}],
@@ -426,6 +446,25 @@ def test_signed_worker_result_cannot_move_between_jobs(
     validator.tick()
     assert client.get(route, headers=owner).json()["job"]["state"] == "preview_requested"
     assert get_state_db().query_one("SELECT complete FROM studio_outbox")["complete"] == 1
+    if project_type:
+        target = {
+            "submissionId": receipt["submissionId"],
+            "artifactDigest": candidate["artifactDigest"],
+        }
+        preview = route + "/preview"
+        assert client.post(preview, json=target).status_code == 401
+        assert client.post(preview, headers=setup[1], json=target).status_code == 404
+        assert client.post(preview, headers=owner).status_code == 409
+        with monkeypatch.context() as valid_host:
+
+            def verified_preview(binding, saved):
+                assert saved["validationEnvelope"] == envelope
+                return "https://host.example/?private"
+
+            valid_host.setattr(host, "preview", verified_preview)
+            assert client.post(preview, headers=owner, json=target).status_code == 200
+            valid_host.setenv("FORGE_VALIDATOR_PUBLIC_KEY", base64.b64encode(b"x" * 32).decode())
+            assert client.post(preview, headers=owner, json=target).status_code == 503
 
     # An update gets a new submission; the validated bytes and signed worker evidence stay intact.
     from forge_api.services.studio_contract import unpack

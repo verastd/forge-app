@@ -2,7 +2,13 @@
 
 import json
 
-from forge_api.services.studio_contract import PROJECT_TYPES, ProjectPins, doc_hash
+from forge_api.services.studio_contract import (
+    PROJECT_TYPES,
+    VALIDATION_PINS,
+    ProjectPins,
+    doc_hash,
+    inventory,
+)
 
 
 def install_game(monkeypatch, tmp_path, *, release=True):
@@ -52,6 +58,24 @@ def install_game(monkeypatch, tmp_path, *, release=True):
     resources = tmp_path / "game-refs.json"
     resources.write_text(json.dumps({"resources": refs}))
     monkeypatch.setenv(profile.references_env, str(resources))
+    policy = {k: starter[k] for k in VALIDATION_PINS if k != "base"}
+    policy["base"] = {
+        "kind": "starter",
+        "revisionId": starter["template"]["revisionId"],
+        "inventoryDigest": doc_hash(inventory(source)),
+    }
+    consumer = tmp_path / "game-consumer.json"
+    consumer.write_text(
+        json.dumps(
+            {
+                "buildCheck": "gameBuild",
+                "pinsDigest": doc_hash(policy),
+                "profileImplementationDigest": starter["validationProfile"]["digest"],
+                "dependencyLockDigest": doc_hash("test-worker-lock"),
+            }
+        )
+    )
+    monkeypatch.setenv("FORGE_STUDIO_SIGNAL_RUN_CONSUMER", str(consumer))
     if release:
         pins = ProjectPins.model_validate(
             {k: starter[k] for k in ("template", "validationProfile")}
