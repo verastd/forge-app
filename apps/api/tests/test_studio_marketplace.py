@@ -210,10 +210,13 @@ def test_revision_during_host_round_trip(game, client, monkeypatch, phase):
     [
         (404, "draft_not_found", "marketplace_draft_missing"),
         (404, "not_found", "integration_unavailable"),
+        (404, "review_unavailable", "marketplace_review_unavailable"),
         (404, "preview_not_found", "integration_unavailable"),
         (400, "invalid_request", "marketplace_listing_invalid"),
         (409, "idempotency_conflict", "marketplace_draft_conflict"),
         (409, "draft_exists", "marketplace_draft_conflict"),
+        (409, "review_changed", "marketplace_review_changed"),
+        (409, "invalid_transition", "marketplace_review_changed"),
         (409, "candidate_unavailable", "marketplace_candidate_unavailable"),
         (409, "play_required", "play_required"),
     ],
@@ -221,3 +224,160 @@ def test_revision_during_host_round_trip(game, client, monkeypatch, phase):
 def test_intake_errors_require_exact_host_response(status, code, expected):
     response = httpx.Response(status, json={"error": code})
     assert host.callback_refusal(response, CALLBACK).payload["error"] == expected
+
+
+def enable_saved_game(game, client, monkeypatch):
+    route, owner, other, target, server = game
+    monkeypatch.setenv("FORGE_STUDIO_MARKETPLACE_DRAFTS", "1")
+    monkeypatch.setenv("FORGE_STUDIO_MARKETPLACE_REVIEWS", "1")
+    endpoint = route + "/marketplace-draft"
+
+    def post(body, headers=owner):
+        return client.post(endpoint, json={**target, **body}, headers=headers)
+
+    listing = {
+        **post({"action": "prepare"}).json()["listing"],
+        "assetUse": "Original shapes",
+        "ownership": "Fixture creator",
+        "license": "Fixture license",
+    }
+    saved = post({"action": "create", "requestId": str(uuid4()), "listing": listing}).json()
+    assert saved["reviewEnabled"] and [r["action"] for r in server["calls"]] == ["read", "create"]
+    coordinates = {
+        k: saved[k]
+        for k in ("projectId", "jobId", "submissionId", "artifactDigest", "resultDigest", "draftId")
+    }
+    status = {
+        **coordinates,
+        "schemaVersion": 1,
+        "status": "private_draft",
+        "revision": 0,
+        "nextActor": "creator",
+        "receiptId": None,
+        "updatedAt": None,
+        "reason": None,
+    }
+    passthrough = host.call
+    calls = []
+
+    def callback(path, request):
+        if path != CALLBACK or request["action"] in ("create", "read"):
+            return passthrough(path, request)
+        calls.append(request)
+        assert all(request[k] == v for k, v in coordinates.items())
+        assert request["publisherRef"] == server["calls"][0]["publisherRef"]
+        return dict(status)
+
+    monkeypatch.setattr(host, "call", callback)
+    return post, saved, status, calls
+
+
+def test_saved_review_exact_receipts_and_archived_withdraw(game, client, monkeypatch):
+    post, saved, receipt, calls = enable_saved_game(game, client, monkeypatch)
+    route, owner, other, _, _ = game
+    base = {"draftId": saved["draftId"]}
+    status = {**base, "action": "review_status"}
+    submit = {**base, "action": "submit_review", "requestId": str(uuid4()), "expectedRevision": 0}
+    assert post(status).json()["revision"] == 0
+    for headers, code in [({}, 401), (other, 404)]:
+        assert post(submit, headers).status_code == code
+    assert len(calls) == 1
+    for extra in (
+        {"listing": saved["listing"]},
+        {"publisherRef": "another"},
+        {"expectedRevision": False},
+        {"requestId": ""},
+        {"draftId": "bad"},
+    ):
+        assert post({**submit, **extra}).status_code == 422
+    receipt.update(
+        status="submitted",
+        receiptId=str(uuid4()),
+        revision=1,
+        nextActor="reviewer",
+        updatedAt="2026-12-04T12:01:00Z",
+    )
+    first = post(submit).json()
+    assert first["status"] == "submitted" and first == post(submit).json()
+    assert calls[-1] == calls[-2] and calls[-1]["requestId"] == submit["requestId"]
+    assert set(calls[-1]) == {
+        "action",
+        "schemaVersion",
+        "subjectRef",
+        "propertyRef",
+        "expectedEpoch",
+        "publisherRef",
+        "projectId",
+        "jobId",
+        "submissionId",
+        "artifactDigest",
+        "resultDigest",
+        "draftId",
+        "requestId",
+        "expectedRevision",
+    }
+    assert (
+        client.post(
+            route + "/revise", headers=owner, json={"parentSubmissionId": saved["submissionId"]}
+        ).status_code
+        == 200
+    )
+    archived = client.get(
+        route, params={"submissionId": saved["submissionId"]}, headers=owner
+    ).json()
+    assert archived["lookupMarketplaceDraft"] and not archived["current"]
+    assert post({"action": "lookup_saved"}).json()["draftId"] == saved["draftId"]
+    assert post(submit).json()["error"] == "stale_submission"
+    assert post({"action": "prepare"}).json()["error"] == "stale_submission"
+    receipt.update(
+        status="changes_requested", revision=3, nextActor="creator", reason="Adjust contrast."
+    )
+    assert post(status).json()["reason"] == "Adjust contrast."
+    withdraw = {
+        **base,
+        "action": "withdraw_review",
+        "requestId": str(uuid4()),
+        "expectedRevision": 3,
+    }
+    receipt.update(status="withdrawn", revision=4, receiptId=str(uuid4()), reason=None)
+    assert post(withdraw).json()["revision"] == 4
+    assert post(status).json()["status"] == "withdrawn"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"draftId": str(uuid4())},
+        {"resultDigest": "sha256:" + "f" * 64},
+        {"status": "published"},
+        {"receiptId": str(uuid4())},
+        {"revision": False},
+        {"schemaVersion": True},
+        {"nextActor": "reviewer"},
+        {"reason": "unsolicited"},
+        {"updatedAt": "invalid"},
+    ],
+)
+def test_mismatched_review_response_fails_closed(game, client, monkeypatch, bad):
+    post, saved, receipt, _ = enable_saved_game(game, client, monkeypatch)
+    receipt.update(bad)
+    response = post({"action": "review_status", "draftId": saved["draftId"]})
+    assert (
+        response.status_code == 503 and response.json()["error"] == "marketplace_review_unavailable"
+    )
+
+
+def test_unsupported_or_unacknowledged_transition(game, client, monkeypatch):
+    post, saved, _, calls = enable_saved_game(game, client, monkeypatch)
+    submit = {
+        "action": "submit_review",
+        "draftId": saved["draftId"],
+        "requestId": str(uuid4()),
+        "expectedRevision": 0,
+    }
+    assert post(submit).json()["error"] == "marketplace_review_unavailable"
+    monkeypatch.delenv("FORGE_STUDIO_MARKETPLACE_REVIEWS")
+    assert post(submit).status_code == 404
+    reopen = post({"action": "prepare"}).json()
+    assert reopen["state"] == "private_draft" and "reviewEnabled" not in reopen
+    assert len(calls) == 1

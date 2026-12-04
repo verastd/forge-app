@@ -55,11 +55,15 @@ def callback_refusal(response: httpx.Response, path: str) -> ApiError:
         if isinstance(body, dict):
             code = body.get("error")
             if path == "/api/forge/studio/marketplace-draft":
+                if response.status_code == 404 and code == "review_unavailable":
+                    return fail(404, "marketplace_review_unavailable")
                 if response.status_code == 404 and code == "draft_not_found":
                     return fail(404, "marketplace_draft_missing")
                 if response.status_code == 400 and code == "invalid_request":
                     return fail(400, "marketplace_listing_invalid")
                 if response.status_code == 409:
+                    if code in ("review_changed", "invalid_transition"):
+                        return fail(409, "marketplace_review_changed")
                     if code in ("idempotency_conflict", "draft_exists"):
                         return fail(409, "marketplace_draft_conflict")
                     if code == "play_required":
@@ -228,6 +232,12 @@ def preview(binding: Doc, data: Doc) -> str:
 
 def marketplace_drafts_enabled() -> bool:
     return os.environ.get("FORGE_STUDIO_MARKETPLACE_DRAFTS") == "1"
+
+
+def marketplace_reviews_enabled() -> bool:
+    return (
+        marketplace_drafts_enabled() and os.environ.get("FORGE_STUDIO_MARKETPLACE_REVIEWS") == "1"
+    )
 
 
 def release_state(binding: Doc, data: Doc) -> Doc:

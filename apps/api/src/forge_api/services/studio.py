@@ -378,19 +378,22 @@ def change(
         return result
 
 
+def archived_submission(db: StateDB, job_id: str, submission: str) -> Doc:
+    row = db.query_one(
+        "SELECT content FROM studio_attempts WHERE job=? AND submission=?", (job_id, submission)
+    )
+    if not row:
+        raise fail(404, "not_found")
+    return unpack(job_id, row["content"])
+
+
 def submission_status(db: StateDB, member: str, job_id: str, submission: str | None = None) -> Doc:
     """Edit coordinates for a known, owner-bound job. Excludes source and brief."""
 
     def describe(data: Doc) -> Doc:
         current = data["job"]["currentSubmissionId"]
         if submission is not None and submission != current:
-            row = db.query_one(
-                "SELECT content FROM studio_attempts WHERE job=? AND submission=?",
-                (job_id, submission),
-            )
-            if not row:
-                raise fail(404, "not_found")
-            data = unpack(job_id, row["content"])
+            data = archived_submission(db, job_id, submission)
         job = data["job"]
         inv = inventory(data["source"], data["signedManifest"]["manifest"]["limits"])
         result = {
@@ -408,6 +411,14 @@ def submission_status(db: StateDB, member: str, job_id: str, submission: str | N
             result["signedReceipt"] = data["signedReceipt"]
         if "validation" in data:
             result["validation"] = data["validation"]
+        if (
+            not result["current"]
+            and host.marketplace_reviews_enabled()
+            and data.get("projectType") == "signal-run"
+            and data.get("validation", {}).get("status") == "passed"
+            and data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy") == member
+        ):
+            result["lookupMarketplaceDraft"] = True
         return result
 
     return change(db, member, job_id, "draft", describe)

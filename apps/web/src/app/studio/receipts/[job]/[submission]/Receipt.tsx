@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { request } from '../../../request';
 import { ParcelRelease } from '../../../ParcelRelease';
+import { MarketplaceDraft } from '../../../MarketplaceDraft';
 
-type Status = { jobId: string; submissionId: string; state: string; current: boolean;
+type Status = { jobId: string; submissionId: string; state: string; current: boolean; lookupMarketplaceDraft?: boolean;
   signedReceipt?: { receipt: { receiptId: string; submittedBy: string }; receiptDigest: string };
   validation?: { artifactDigest?: string; diagnostics?: { message: string }[] } };
 
@@ -31,6 +32,8 @@ export function Receipt({ job, submission }: { job: string; submission: string }
     {result?.validation?.diagnostics?.map((d, i) => <p key={i}>{d.message}</p>)}
     {result?.current && result.state === 'preview_requested' && result.validation?.artifactDigest && <ParcelRelease
       noun="project" jobId={job} submissionId={submission} artifact={result.validation.artifactDigest} onError={() => { setResult(null); setFailed(true); }} />}
+    {result && !result.current && result.lookupMarketplaceDraft && result.validation?.artifactDigest &&
+      <MarketplaceDraft key={job + submission} jobId={job} submissionId={submission} artifactDigest={result.validation.artifactDigest} archived />}
     <button onClick={() => setRefresh(n => n + 1)}>Refresh status</button> <Link href={'/studio#project=' + encodeURIComponent(job)}>Open Studio</Link>
   </main>;
 }

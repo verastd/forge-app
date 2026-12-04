@@ -109,6 +109,6 @@ def release_state(job_id: str, actor: Member, db: DB) -> Doc:
 
 @router.post("/jobs/{job_id}/marketplace-draft")
 def marketplace_draft(
-    job_id: str, body: studio_marketplace.Prepare | studio_marketplace.Create, actor: Member, db: DB
+    job_id: str, body: studio_marketplace.DraftAction, actor: Member, db: DB
 ) -> Doc:
     return studio_marketplace.review_draft(db, actor.member_id, job_id, body)

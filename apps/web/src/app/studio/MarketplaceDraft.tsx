@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
+import { MarketplaceReview } from './MarketplaceReview';
 
 type Listing = {
   title: string; summary: string; version: string; assetUse: string; ownership: string; license: string;
   audience: 'private_review'; price: 'free'; additionalCost: 'none'; dataAccess: 'none';
 };
 type Review = {
-  state: 'prefill' | 'private_draft'; listing: Listing; draftId?: string;
+  state: 'prefill' | 'private_draft'; listing: Listing; draftId?: string; reviewEnabled?: boolean;
   projectId: string; jobId: string; submissionId: string; artifactDigest: string; resultDigest: string;
   acceptance: string[]; checks: Record<string, string>; capabilities: string[];
   assetRights: { sourcePin: { digest: string }; authorFields: {
@@ -25,12 +26,13 @@ const messages: Record<string, string> = {
   stale_submission: 'This submission changed. Open the current game receipt.',
   marketplace_draft_conflict: 'A draft already exists or the request changed. Reopen the saved draft.',
   marketplace_listing_invalid: 'Check the listing fields and free pilot terms.',
+  marketplace_draft_missing: 'There is no saved Marketplace draft for this version.',
   marketplace_candidate_unavailable: 'This version is unavailable for Marketplace review.',
   entitlement_revoked: 'Your current property access does not allow this action.',
 };
 
-export function MarketplaceDraft({ jobId, submissionId, artifactDigest }: {
-  jobId: string; submissionId: string; artifactDigest: string;
+export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived = false }: {
+  jobId: string; submissionId: string; artifactDigest: string; archived?: boolean;
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,7 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest }: {
     pending.current = controller;
     setBusy(true); setError('');
     try {
-      let action: object = { action: 'prepare' };
+      let action: object = { action: archived ? 'lookup_saved' : 'prepare' };
       if (save && review) {
         const content = JSON.stringify(review.listing);
         if (retry.current?.content !== content) retry.current = { content, id: crypto.randomUUID() };
@@ -69,10 +71,10 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest }: {
   }
   const saved = review?.state === 'private_draft';
   return <section aria-label="Marketplace review draft">
-    {!review && <button disabled={busy} onClick={() => void open(false)}>Prepare a private Marketplace draft</button>}
+    {!review && <button disabled={busy} onClick={() => void open(false)}>{archived ? 'Check for a saved Marketplace draft' : 'Prepare a private Marketplace draft'}</button>}
     {error && <p role="alert">{error} {review && <button disabled={busy} onClick={() => void open(false)}>Reopen draft</button>}</p>}
     {review && <><h3>{saved ? 'Saved private Marketplace draft' : 'Private Marketplace draft'}</h3>
-      <p>This pilot accepts free installs with no additional costs or data access. The listing is private to the creator and admitted reviewers.</p>
+      <p>This pilot accepts free installs with no additional costs or data access. Saving a draft keeps the listing private.</p>
       <p>Effective permissions: {review.capabilities.join(', ') || 'none'}</p>
       <details><summary>Previewed version and rights evidence</summary>
         <p>Project <code>{review.projectId}</code><br />Submission <code>{submissionId}</code><br />Artifact <code>{artifactDigest}</code></p>
@@ -92,6 +94,8 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest }: {
         {saved ? <p role="status">Private draft reference <code>{review.draftId}</code></p>
           : <button disabled={busy} type="submit">Save private review draft</button>}
       </form>
+      {saved && review.reviewEnabled && review.draftId &&
+        <MarketplaceReview key={review.draftId} candidate={{ ...review, draftId: review.draftId }} archived={archived} />}
     </>}
   </section>;
 }

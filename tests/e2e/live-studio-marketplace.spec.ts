@@ -56,3 +56,70 @@ test('the played receipt opens a prefill and saves only on the creator’s expli
   await expect(page.getByRole('heading', { name: 'Saved private Marketplace draft' })).toBeVisible();
   await expect(save).toHaveCount(0);
 });
+
+test('the creator submits a saved version explicitly and tracks or withdraws it on its original receipt', async ({ page, baseURL }) => {
+  const job = '1'.repeat(32), submission = '2'.repeat(32), artifact = 'sha256:' + 'a'.repeat(64);
+  await signInAs(page.context(), baseURL!, { sub: '5104001', login: 'studio-owner' });
+  const path = '**/bff/studio/jobs/' + job;
+  let archived = false;
+  const candidate = { projectId: 'project-1', jobId: job, submissionId: submission, artifactDigest: artifact,
+    draftId:'99b69066-75ad-42ca-a21e-b98011d3c65a', resultDigest: 'sha256:' + 'd'.repeat(64) };
+  const saved = { ...candidate, state:'private_draft', reviewEnabled:true, acceptance:[], checks:{gameBuild:'passed'},
+    capabilities:[], assetRights:{sourcePin:{digest:artifact},authorFields:{starterSource:[],externalAssets:[]}},
+    listing:{ title:'Signal Run', summary:'Route the signals', version:'0.1.0', assetUse:'Original', ownership:'Creator',
+      license:'Private pilot', audience:'private_review', price:'free', additionalCost:'none', dataAccess:'none' } };
+  await page.route(path + '?submissionId=' + submission, route => route.fulfill({ json: {
+    jobId:job, submissionId:submission, current:!archived, lookupMarketplaceDraft:archived, state:'preview_requested',
+    validation:{artifactDigest:artifact},
+  } }));
+  await page.route(path + '/release-state', route => route.fulfill({ json: {
+    state:'played', submissionId:submission, artifactDigest:artifact, revision:4, receiptId:null, marketplaceDraftAvailable:true,
+  } }));
+  type Receipt = typeof candidate & { status:string; revision:number; reason:string|null; receiptId:string|null; nextActor:string };
+  let receipt:Receipt = { ...candidate, status:'private_draft', revision:0, reason:null, receiptId:null, nextActor:'creator' };
+  let key = '', writes = 0;
+  await page.route(path + '/marketplace-draft', async route => {
+    const body = route.request().postDataJSON();
+    expect(body.submissionId).toBe(submission);
+    expect(body.artifactDigest).toBe(artifact);
+    if (body.action === 'prepare' || body.action === 'lookup_saved') return route.fulfill({json:saved});
+    expect(body.draftId).toBe(candidate.draftId);
+    if (body.action === 'review_status') return route.fulfill({json:receipt});
+    ++writes;
+    if (body.action === 'submit_review') {
+      expect(body.expectedRevision).toBe(0);
+      const ack = { ...receipt, status:'submitted', revision:1, receiptId:'review-1', nextActor:'reviewer' };
+      if (!key) {
+        key=body.requestId;
+        return route.fulfill({status:503,json:{error:'unavailable'}});
+      }
+      expect(body.requestId).toBe(key);
+      receipt = { ...ack, status:'in_review', revision:2, receiptId:'review-2' };
+      return route.fulfill({json:ack}); // Replay returns original receipt. The reviewer has since claimed it.
+    }
+    expect(body.action).toBe('withdraw_review');
+    expect(body.expectedRevision).toBe(3);
+    receipt = { ...receipt, status:'withdrawn', revision:4, reason:null, receiptId:'review-4', nextActor:'creator' };
+    return route.fulfill({json:receipt});
+  });
+  await page.goto('/studio/receipts/' + job + '/' + submission);
+  await page.getByRole('button',{name:'Prepare a private Marketplace draft'}).click();
+  const review=page.getByRole('region',{name:'Private review',exact:true});
+  await expect(review.getByText('Saved privately')).toBeVisible();
+  expect(writes).toBe(0);
+  const submit=review.getByRole('button',{name:'Submit for private review'});
+  await submit.click();
+  await expect(review.getByRole('alert')).toBeVisible();
+  await submit.click();
+  await expect(review.getByText('In review',{exact:true})).toBeVisible();
+  receipt={...receipt,status:'changes_requested',revision:3,reason:'Increase text contrast.',receiptId:'review-3',nextActor:'creator'};
+  archived=true;
+  await page.reload();
+  await page.getByRole('button',{name:'Check for a saved Marketplace draft'}).click();
+  await expect(review.getByText('Changes requested',{exact:true})).toBeVisible();
+  await expect(review.getByText(/Increase text contrast/)).toBeVisible();
+  await review.getByRole('button',{name:'Withdraw from review'}).click();
+  await expect(review.getByText('Withdrawn from review',{exact:true})).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  expect(writes).toBe(3);
+});
