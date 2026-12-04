@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
 
-function releasePhases(noun: 'game' | 'greeting') {
+function releasePhases(noun: 'game' | 'greeting' | 'project') {
   return {
     unplayed: { label: 'Ready to try privately', action: `Try this ${noun} at 84 Meadowbrook Dr` },
     played: { label: 'Tried privately · awaiting your approval', action: 'Review for 84 Meadowbrook Dr' },
@@ -16,7 +16,7 @@ type Release = { state: keyof ReturnType<typeof releasePhases>; receiptId: strin
   submissionId: string; artifactDigest: string | null; parcelUrl: string };
 
 export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting' }: {
-  noun?: 'game' | 'greeting';
+  noun?: 'game' | 'greeting' | 'project';
   jobId: string; submissionId: string; artifact: string; onError: (reason: unknown) => void;
 }) {
   const phases = releasePhases(noun);
