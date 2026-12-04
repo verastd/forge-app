@@ -62,7 +62,11 @@ def callback_refusal(response: httpx.Response, path: str) -> ApiError:
                 if response.status_code == 400 and code == "invalid_request":
                     return fail(400, "marketplace_listing_invalid")
                 if response.status_code == 409:
-                    if code in ("review_changed", "invalid_transition"):
+                    if code in (
+                        "review_changed",
+                        "invalid_transition",
+                        "private_approval_required",
+                    ):
                         return fail(409, "marketplace_review_changed")
                     if code in ("idempotency_conflict", "draft_exists"):
                         return fail(409, "marketplace_draft_conflict")
@@ -240,6 +244,10 @@ def marketplace_reviews_enabled() -> bool:
     return (
         marketplace_drafts_enabled() and os.environ.get("FORGE_STUDIO_MARKETPLACE_REVIEWS") == "1"
     )
+
+
+def marketplace_distribution_enabled() -> bool:
+    return marketplace_reviews_enabled() and os.environ.get("FORGE_STUDIO_FREE_DISTRIBUTION") == "1"
 
 
 def release_state(binding: Doc, data: Doc) -> Doc:

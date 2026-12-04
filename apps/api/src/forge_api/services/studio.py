@@ -652,6 +652,7 @@ def revise(
             "finalize",
             "marketplaceDraftId",
             "marketplaceListingDigest",
+            "distributionConsent",
         ):
             data.pop(field, None)
         job.update(state="drafting", currentSubmissionId=new_id())

@@ -2,10 +2,10 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Body, Depends, Response
 from pydantic import Field
 
-from forge_api.services import flags, studio, studio_marketplace
+from forge_api.services import flags, studio, studio_distribution, studio_marketplace
 from forge_api.services.identity import Identity, require_any_identity
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import Digest, Doc, Finalize, ProjectPins, Ref, Wire, fail
@@ -109,6 +109,15 @@ def release_state(job_id: str, actor: Member, db: DB) -> Doc:
 
 @router.post("/jobs/{job_id}/marketplace-draft")
 def marketplace_draft(
-    job_id: str, body: studio_marketplace.DraftAction, actor: Member, db: DB
+    job_id: str,
+    body: Annotated[
+        studio_marketplace.DraftAction | studio_distribution.DistributionAction, Body()
+    ],
+    actor: Member,
+    db: DB,
 ) -> Doc:
+    if isinstance(
+        body, (studio_distribution.DistributionStatus, studio_distribution.AuthorizeDistribution)
+    ):
+        return studio_distribution.distribution(db, actor.member_id, job_id, body)
     return studio_marketplace.review_draft(db, actor.member_id, job_id, body)

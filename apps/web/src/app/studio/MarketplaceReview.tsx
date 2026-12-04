@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, StudioError } from './request';
+import { MarketplaceDistribution } from './MarketplaceDistribution';
 
 export type ReviewCandidate = { draftId: string; projectId: string; jobId: string; submissionId: string; artifactDigest: string; resultDigest: string };
 type Action = 'review_status' | 'submit_review' | 'withdraw_review';
@@ -16,6 +17,7 @@ const labels = {
 type Status = ReviewCandidate & {
   status: keyof typeof labels; revision: number; receiptId: string | null; reason: string | null;
   nextActor: 'creator' | 'reviewer';
+  distributionAvailable?: boolean;
   privateApproval?: { manifestDigest: string; listingDigest: string; claimReceiptId: string; publicationAuthorized: false };
 };
 const explanations = {
@@ -104,6 +106,9 @@ export function MarketplaceReview({ candidate, canSubmit }: { candidate: ReviewC
         <p>Listing digest <code>{review.privateApproval.listingDigest}</code></p>
         <p>Review claim receipt <code>{review.privateApproval.claimReceiptId}</code></p>
       </details>}
+      {canSubmit && review.status === 'approved_private' && review.distributionAvailable === true && review.receiptId &&
+        <MarketplaceDistribution key={review.receiptId + ':' + review.revision} candidate={candidate}
+          approvalReceiptId={review.receiptId} revision={review.revision} />}
       {maySubmit ? canSubmit && <button type="button" disabled={busy} onClick={() => void run('submit_review', review.revision)}>
         Submit for private review</button> :
         <button type="button" disabled={busy} onClick={() => void run('withdraw_review', review.revision)}>Withdraw from review</button>}

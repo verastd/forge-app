@@ -279,6 +279,12 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
     if isinstance(body, (ReviewStatus, ReviewChange)):
         reviewed = review_receipt(answer, coordinates, body, result["manifestDigest"])
         check_current(body.draftId, reviewed.get("privateApproval", {}).get("listingDigest"))
+        if (
+            reviewed["status"] == "approved_private"
+            and host.marketplace_distribution_enabled()
+            and studio.load(db, job_id)["job"]["currentSubmissionId"] == body.submissionId
+        ):
+            reviewed["distributionAvailable"] = True
         return reviewed
     saved = saved_receipt(answer, candidate)
     if isinstance(body, Create) and saved["listing"] != body.listing.model_dump():

@@ -172,3 +172,54 @@ test('the creator submits a saved version explicitly and tracks or withdraws it 
   await expect(submit).toHaveCount(0);
   expect(writes).toBe(3);
 });
+
+test('the creator reviews public terms and explicitly signs once on the approved receipt', async ({ page, baseURL }) => {
+  const job = '4'.repeat(32), submission = '5'.repeat(32), sha = 'sha256:' + '7'.repeat(64);
+  const candidate = { draftId: 'ae50d21b-af6a-4174-9e0d-b899e7c2272c', projectId: 'project',
+    jobId: job, submissionId: submission, artifactDigest: sha, resultDigest: sha };
+  const approvalReceiptId = '2537e080-a264-4b7f-a502-ed15fac8d945';
+  await signInAs(page.context(), baseURL!, { sub: '5104001', login: 'studio-owner' });
+  const path = '**/bff/studio/jobs/' + job;
+  await page.route(path + '?submissionId=' + submission, route => route.fulfill({json: {
+    jobId:job, submissionId:submission, current:true, state:'preview_requested',
+    validation:{artifactDigest:sha}, marketplaceReview:candidate,
+  }}));
+  await page.route(path + '/release-state', route => route.fulfill({json: {
+    state:'played', submissionId:submission, artifactDigest:sha, marketplaceDraftAvailable:true, revision:1,
+  }}));
+  const terms = { title:'Signal Run', summary:'Play a round', version:'0.1.0', license:'Example license',
+    audience:'public', price:'free', additionalCost:'none', dataAccess:'none', assetUse:'Original shapes', ownership:'QA creator' };
+  const offer = {scope:{...candidate, approvalReceiptId, revision:3, audience:terms.audience,
+    publicListing:terms, publicListingDigest:sha, releaseManifestDigest:sha, publicMediaDigests:[],
+    declaredBehavior:{behavior:terms.summary,capabilities:[]}}, scopeDigest:sha};
+  let receipt: object | null = null;
+  const actions: string[] = [];
+  await page.route(path + '/marketplace-draft', route => {
+    const body = route.request().postDataJSON();
+    actions.push(body.action);
+    if (body.action === 'review_status') return route.fulfill({json:{...candidate,status:'approved_private',revision:3,
+      receiptId:approvalReceiptId,reason:null,nextActor:'creator',distributionAvailable:true,
+      privateApproval:{publicationAuthorized:false,manifestDigest:sha,listingDigest:sha,claimReceiptId:'claim'}}});
+    expect(body).toMatchObject({draftId:candidate.draftId,submissionId:submission,artifactDigest:sha,approvalReceiptId,expectedRevision:3});
+    if (body.action === 'authorize_free_distribution') {
+      expect(body.expectedScopeDigest).toBe(sha);
+      expect(body.requestId).toMatch(/^[a-f0-9-]{36}$/);
+      receipt={consent:{decision:'authorize_free_distribution',scopeDigest:sha,publicationAuthorized:false},consentDigest:sha,signature:'test'};
+    } else expect(body.action).toBe('distribution_status');
+    return route.fulfill({json:{...offer,consentReceipt:receipt}});
+  });
+  await page.goto('/studio/receipts/' + job + '/' + submission);
+  await page.getByRole('button',{name:'Review free distribution terms'}).click();
+  const region=page.getByRole('region',{name:'Free Marketplace distribution'});
+  await expect(region.getByText('Example license')).toBeVisible();
+  await expect(region.getByText('QA creator')).toBeVisible();
+  await expect(region.getByText(/eligible Multyverz property owners/)).toBeVisible();
+  expect(actions.filter(action => action !== 'review_status')).toEqual(['distribution_status']);
+  await region.getByRole('button',{name:'Authorize free distribution of this version'}).click();
+  await expect(region.getByRole('link',{name:'Download signed consent receipt'})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Review free distribution terms'}).click();
+  await expect(region.getByRole('status')).toContainText('You authorized free distribution');
+  await expect(region.getByRole('button',{name:'Authorize free distribution of this version'})).toHaveCount(0);
+  expect(actions.filter(x=>x==='authorize_free_distribution')).toHaveLength(1);
+});
