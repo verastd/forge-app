@@ -88,10 +88,10 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
     }, () => window.location.replace('/studio'));
   }
 
-  function receive(data: Status, prefer = 'src/main.js') {
+  const receive = useCallback((data: Status, prefer = 'src/main.js') => {
     const selected = prefer in data.source ? prefer : Object.keys(data.source)[0] ?? prefer;
     setItem(data); setPath(selected); setText(data.source[selected] ?? ''); setCreating(false);
-  }
+  }, []);
   const report = useCallback((reason: unknown) => {
     const action = reason instanceof StudioError
       ? (reason.code === 'not_found' ? 'connect' : handoffRecovery(reason.code)) : null;
@@ -126,7 +126,7 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
       } catch (reason) { if (active) report(reason); }
     })();
     return () => { active = false; };
-  }, [handoff, report]);
+  }, [handoff, receive, report]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true); setError(''); setRecovery(null);
@@ -134,6 +134,31 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
   }
   const base = 'jobs/' + item?.job.jobId;
   const dirty = !!item && text !== item.source[path];
+  const currentJob = item?.job.jobId;
+  useEffect(() => {
+    if (connect || busy || dirty || creating || !parcel) return;
+    let pending: AbortController | undefined;
+    const followProjectLink = () => {
+      pending?.abort();
+      const id = selectedJob(parcel);
+      if (!id || id === currentJob) return;
+      const attempt = new AbortController();
+      pending = attempt;
+      void request<Status>('jobs/' + id, 'GET', undefined, attempt.signal).then(data => {
+        if (attempt.signal.aborted) return;
+        setError(''); setRecovery(null); receive(data);
+      }).catch(reason => {
+        if (!attempt.signal.aborted) report(reason);
+      });
+    };
+    followProjectLink();
+    window.addEventListener('hashchange', followProjectLink);
+    return () => {
+      pending?.abort();
+      window.removeEventListener('hashchange', followProjectLink);
+    };
+  }, [busy, connect, creating, currentJob, dirty, parcel, receive, report]);
+
   const choices = parcel?.projectTypes;
   const choice = choices?.find(entry => entry.id === typeId) ?? choices?.[0];
   const showForm = !item || creating;

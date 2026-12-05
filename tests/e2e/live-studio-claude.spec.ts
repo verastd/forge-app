@@ -59,6 +59,14 @@ test('an owner can create a second project with the advertised pins and open tha
   await picker.selectOption(job);
   await expect(page.getByRole('heading', { name: 'Earlier greeting' })).toBeVisible();
   await expect(page.getByLabel('Project file')).toHaveValue('src/main.js');
+
+  await page.evaluate(id => { window.location.hash = 'project=' + id; }, game);
+  await expect(picker).toHaveValue(game);
+  await expect(page.getByLabel('Project file')).toHaveValue('src/game.json');
+  await page.getByLabel('Source text').fill('Unsaved game text');
+  await page.evaluate(id => { window.location.hash = 'project=' + id; }, job);
+  await expect(picker).toHaveValue(game);
+  await expect(page.getByLabel('Source text')).toHaveValue('Unsaved game text');
 });
 
 async function openStudio(page: Page, baseURL: string, state: 'drafting' | 'preview_requested') {
