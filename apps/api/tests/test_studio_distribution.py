@@ -47,7 +47,7 @@ def approved(game, client, monkeypatch):  # noqa: F811
         approvalReceiptId=decision_id,
         revision=3,
         publisherRef=result["submittedBy"],
-        pluginId="signal-run",
+        pluginId=result["candidate"]["pluginId"],
         version=saved["listing"]["version"],
         price="free",
         studioManifestDigest=result["manifestDigest"],
@@ -90,6 +90,27 @@ def approved(game, client, monkeypatch):  # noqa: F811
     return post, saved, receipt, context, target
 
 
+@pytest.mark.parametrize("game", [None], indirect=True)
+def test_host_enrolled_non_game_identity_is_bound_to_its_signed_build(approved, monkeypatch):
+    post, _, _, context, target = approved
+    monkeypatch.setenv("FORGE_STUDIO_FREE_DISTRIBUTION", "1")
+    read = {"action": "distribution_status", **target}
+    offer = post(read).json()
+    assert offer["scope"]["pluginId"] == "local-plugin"
+    authorization = {
+        **target,
+        "action": "authorize_free_distribution",
+        "requestId": str(uuid4()),
+        "expectedScopeDigest": offer["scopeDigest"],
+    }
+    with monkeypatch.context() as swapped:
+        swapped.setitem(context, "pluginId", "some-other-product")
+        assert post(authorization).status_code == 503
+    assert post(authorization).json()["consentReceipt"]["consent"]["scope"] == offer["scope"]
+    queued = get_state_db().query_one("SELECT plugin FROM studio_release_dispatch")
+    assert queued == {"plugin": "local-plugin"}
+
+
 def test_only_an_explicit_current_creator_decision_is_signed(approved, game, client, monkeypatch):  # noqa: F811
     post, saved, review, context, target = approved
     read = {"action": "distribution_status", **target}
@@ -104,6 +125,14 @@ def test_only_an_explicit_current_creator_decision_is_signed(approved, game, cli
     ]
     offer = post(read).json()
     assert offer["consentReceipt"] is None and offer["scopeDigest"] == doc_hash(offer["scope"])
+    claim = "/api/studio/release-dispatch/claim"
+    finish = "/api/studio/release-dispatch/finish"
+    assert client.post(claim).status_code == 404
+    token = str(uuid4())
+    worker = {"Authorization": "Bearer " + token}
+    monkeypatch.setenv("FORGE_STUDIO_RELEASE_DISPATCH_TOKEN", token)
+    assert client.post(claim, headers=game[1]).status_code == 403
+    assert client.post(claim, headers=worker).json() == {"release": None}
     assert (
         offer["scope"]["publicListing"]["assetUse"] == saved["listing"]["assetUse"]
         and offer["scope"]["publicListing"]["ownership"] == saved["listing"]["ownership"]
@@ -137,6 +166,49 @@ def test_only_an_explicit_current_creator_decision_is_signed(approved, game, cli
     assert confirmed == post(read).json() == post(authorize).json()
     assert confirmed == post({**authorize, "requestId": str(uuid4())}).json()
     assert confirmed["consentReceipt"]["consent"]["publicationAuthorized"] is False
+    dispatched = client.post(claim, headers=worker)
+    assert dispatched.headers["cache-control"] == "private, no-store"
+    work = dispatched.json()["release"]
+    assert work == {
+        "scopeDigest": offer["scopeDigest"],
+        "jobId": saved["jobId"],
+        "submissionId": saved["submissionId"],
+        "draftId": saved["draftId"],
+        "approvalReceiptId": target["approvalReceiptId"],
+        "pluginId": "signal-run",
+        "version": saved["listing"]["version"],
+        "attempt": 1,
+        "leaseId": work["leaseId"],
+        "leaseExpiresAt": work["leaseExpiresAt"],
+    }
+    assert client.post(claim, headers=worker).json() == {"release": None}
+    completion = {
+        "scopeDigest": work["scopeDigest"],
+        "leaseId": work["leaseId"],
+        "outcome": "processed",
+    }
+    evidence = "/api/studio/release-dispatch/evidence"
+    lease = {k: completion[k] for k in ("scopeDigest", "leaseId")}
+    assert client.post(evidence, headers=game[1], json=lease).status_code == 403
+    packet = client.post(evidence, headers=worker, json=lease).json()
+    assert packet["distributionConsent"] == confirmed["consentReceipt"]
+    assert set(packet) == {
+        "scopeDigest",
+        "distributionConsent",
+        "signedManifest",
+        "signedReceipt",
+        "validationEnvelope",
+        "source",
+    }
+    assert (
+        client.post(
+            finish, headers=worker, json={**completion, "leaseId": str(uuid4())}
+        ).status_code
+        == 409
+    )
+    assert client.post(finish, headers=worker, json=completion).json() == {"recorded": True}
+    assert client.post(evidence, headers=worker, json=lease).status_code == 409
+    assert client.post(finish, headers=worker, json=completion).status_code == 409
     review["status"] = "withdrawn"
     assert post(read).status_code == 409 and post(authorize).status_code == 409
     review.update(status="approved_private", receiptId=str(uuid4()), revision=6)

@@ -17,15 +17,22 @@ from .test_studio import finalize_body, job, proof, setup, worker_evidence  # no
 
 
 @pytest.fixture
-def game(client, setup, tmp_path, monkeypatch):  # noqa: F811
+def game(client, setup, tmp_path, monkeypatch, request):  # noqa: F811
     owner, other = setup
-    install_game(monkeypatch, tmp_path)
-    route = job(client, owner, project_type="signal-run")
+    project_type = getattr(request, "param", "signal-run")
+    if project_type:
+        install_game(monkeypatch, tmp_path)
+    else:
+        monkeypatch.setattr(
+            "forge_api.services.studio_marketplace.read_reference",
+            lambda data, section: {"section": section},
+        )
+    route = job(client, owner, project_type=project_type)
     data = client.get(route, headers=owner).json()
     data["signedReceipt"] = client.post(
         route + "/finalize", headers=owner, json=finalize_body(data)
     ).json()
-    result, sign = worker_evidence(data, "signal-run", monkeypatch)
+    result, sign = worker_evidence(data, project_type, monkeypatch)
     envelope = sign(result)
     monkeypatch.setenv("FORGE_VALIDATOR_ORIGIN", "https://validator.example")
     monkeypatch.setattr(host, "post_json", lambda *args: envelope)

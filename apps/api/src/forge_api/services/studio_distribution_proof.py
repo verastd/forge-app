@@ -1,6 +1,7 @@
 """Read-only Studio consent check for the Marketplace release preflight."""
 
 import base64
+import json
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -72,6 +73,7 @@ def matches_free_distribution(
             )
         }
         listing = scope["publicListing"]
+        manifest = json.loads(release_manifest)
         behavior = {"behavior": listing["summary"], "capabilities": []}
         if "sentinelReview" in context:
             staged = context["sentinelReview"]
@@ -93,7 +95,10 @@ def matches_free_distribution(
             "behaviorDigest": doc_hash(behavior),
         }
         return (
-            context["pluginId"] == "signal-run"
+            canonical(manifest) == release_manifest
+            and manifest["id"] == context["pluginId"]
+            and manifest["version"] == context["version"]
+            and manifest["capabilities"] == []
             and context["price"] == listing["price"] == "free"
             and listing["audience"] == expected["audience"]
             and listing["version"] == context["version"]

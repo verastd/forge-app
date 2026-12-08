@@ -413,9 +413,9 @@ def submission_status(db: StateDB, member: str, job_id: str, submission: str | N
             result["validation"] = data["validation"]
         if (
             host.marketplace_reviews_enabled()
-            and data.get("projectType") == "signal-run"
             and data.get("validation", {}).get("status") == "passed"
             and data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy") == member
+            and (data.get("projectType") == "signal-run" or "marketplaceDraftId" in data)
         ):
             if not result["current"]:
                 result["lookupMarketplaceDraft"] = True

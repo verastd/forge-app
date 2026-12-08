@@ -1,14 +1,24 @@
 """Same-origin Studio BFF endpoints. Every private request needs a signed member assertion."""
 
+import os
+from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Response
+from fastapi import APIRouter, Body, Depends, Header, Response
 from pydantic import Field
 
-from forge_api.services import flags, studio, studio_distribution, studio_marketplace
+from forge_api.services import (
+    flags,
+    studio,
+    studio_distribution,
+    studio_marketplace,
+    studio_release_dispatch,
+)
+from forge_api.services import studio_host as host
 from forge_api.services.identity import Identity, require_any_identity
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import Digest, Doc, Finalize, ProjectPins, Ref, Wire, fail
+from forge_api.services.studio_marketplace import Uuid
 
 
 def gate(response: Response) -> None:
@@ -46,6 +56,42 @@ class Revision(Wire):
 class PreviewTarget(Wire):
     submissionId: Ref
     artifactDigest: Digest
+
+
+def require_release_coordinator(authorization: Annotated[str | None, Header()] = None) -> None:
+    """The coordinator identity is independent of browser sessions and general Studio keys."""
+    token = os.environ.get("FORGE_STUDIO_RELEASE_DISPATCH_TOKEN", "")
+    if len(token) < 32 or not host.marketplace_distribution_enabled():
+        raise fail(404, "release_dispatch_unavailable")
+    if not authorization or not compare_digest(
+        authorization.encode(), ("Bearer " + token).encode()
+    ):
+        raise fail(403, "release_dispatch_denied")
+
+
+class ReleaseLease(Wire):
+    scopeDigest: Digest
+    leaseId: Uuid
+
+
+class ReleaseCompletion(ReleaseLease):
+    outcome: studio_release_dispatch.Outcome
+
+
+@router.post("/release-dispatch/claim", dependencies=[Depends(require_release_coordinator)])
+def claim_release(db: DB) -> Doc:
+    return {"release": studio_release_dispatch.claim(db)}
+
+
+@router.post("/release-dispatch/evidence", dependencies=[Depends(require_release_coordinator)])
+def read_release_evidence(body: ReleaseLease, db: DB) -> Doc:
+    return studio_release_dispatch.evidence(db, body.scopeDigest, body.leaseId)
+
+
+@router.post("/release-dispatch/finish", dependencies=[Depends(require_release_coordinator)])
+def finish_release(body: ReleaseCompletion, db: DB) -> Doc:
+    studio_release_dispatch.finish(db, body.scopeDigest, body.leaseId, body.outcome)
+    return {"recorded": True}
 
 
 @router.post("/connect")

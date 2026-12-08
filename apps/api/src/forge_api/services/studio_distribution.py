@@ -6,6 +6,7 @@ from pydantic import Field
 
 from forge_api.services import studio
 from forge_api.services import studio_host as host
+from forge_api.services import studio_release_dispatch as dispatch
 from forge_api.services.state import StateDB
 from forge_api.services.studio_contract import (
     Digest,
@@ -17,7 +18,15 @@ from forge_api.services.studio_contract import (
     signed,
     timestamp,
 )
-from forge_api.services.studio_marketplace import CALLBACK, Candidate, Revision, Uuid, saved_receipt
+from forge_api.services.studio_marketplace import (
+    CALLBACK,
+    Candidate,
+    PluginId,
+    Revision,
+    Uuid,
+    require_marketplace_candidate,
+    saved_receipt,
+)
 
 
 class DistributionTarget(Candidate):
@@ -48,7 +57,7 @@ class PublicationContext(Wire):
     jobId: Ref
     submissionId: Ref
     publisherRef: Ref
-    pluginId: Literal["signal-run"]
+    pluginId: PluginId
     version: str
     price: Literal["free"]
     artifactDigest: Digest
@@ -62,7 +71,7 @@ class PublicationContext(Wire):
 
 
 def distribution_scope(context: PublicationContext, binding: Doc, listing: Doc, result: Doc) -> Doc:
-    # The host computes signalRunReleaseDigest from this exact canonical release manifest.
+    # The host and coordinator independently verify this exact canonical release manifest.
     output = result["candidate"]["inventory"]["files"][0]
     manifest = {
         "id": context.pluginId,
@@ -115,13 +124,8 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
         raise fail(404, "distribution_unavailable")
     binding, until = studio.authorized(db, member, job_id, "draft")
     data = studio.load(db, job_id)
-    if data.get("projectType") != "signal-run":
-        raise fail(404, "distribution_unavailable")
-    studio.check_preview_target(data, body.submissionId, body.artifactDigest)
-    validation = data["validationEnvelope"]
+    validation = require_marketplace_candidate(data, body, member)
     result = validation["result"]
-    if result["submittedBy"] != member:
-        raise fail(403, "creator_submission_required")
     if data.get("marketplaceDraftId") != body.draftId:
         raise fail(409, "marketplace_review_changed")
     coordinates = {
@@ -148,6 +152,7 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
         "approvalReceiptId": body.approvalReceiptId,
         "revision": body.expectedRevision,
         "publisherRef": member,
+        "pluginId": result["candidate"]["pluginId"],
         "studioManifestDigest": result["manifestDigest"],
         "privateListingDigest": doc_hash(listing),
         "version": listing["version"],
@@ -215,6 +220,7 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
                     marketplaceListingDigest=context.privateListingDigest,
                 )
                 studio.save(db, current)
+            dispatch.enqueue(db, scope, scope_digest)
         elif not matches:
             envelope = None
     return {

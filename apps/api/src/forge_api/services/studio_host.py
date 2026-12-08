@@ -299,7 +299,6 @@ def release_state(binding: Doc, data: Doc) -> Doc:
     }
     if (
         marketplace_drafts_enabled()
-        and data.get("projectType") == "signal-run"
         and state != "unplayed"
         and answer.get("marketplaceDraftAvailable") is True
     ):

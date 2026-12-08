@@ -7,15 +7,18 @@ from pydantic import Field, StringConstraints
 
 from forge_api.services import studio
 from forge_api.services import studio_host as host
+from forge_api.services import studio_release_dispatch as dispatch
 from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB
 from forge_api.services.studio_contract import Digest, Doc, Ref, Wire, doc_hash, fail, pack
 from forge_api.services.studio_references import read_reference
+from forge_api.services.studio_validation import verify
 
 CALLBACK = "/api/forge/studio/marketplace-draft"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Uuid = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
 Revision = Annotated[int, Field(ge=0, le=2**53 - 1)]
+PluginId = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
 
 
 class Listing(Wire):
@@ -36,6 +39,27 @@ class Listing(Wire):
 class Candidate(Wire):
     submissionId: Ref
     artifactDigest: Digest
+
+
+def require_marketplace_candidate(data: Doc, body: Candidate, member: str) -> Doc:
+    """Bind the authenticated creator to a signed, single-entry browser build."""
+    studio.check_preview_target(data, body.submissionId, body.artifactDigest)
+    validation = data["validationEnvelope"]
+    result = validation["result"]
+    if result["submittedBy"] != member:
+        raise fail(403, "creator_submission_required")
+    # Signal Run was already verified by check_preview_target. Other profiles use
+    # the same signed validation path before accepting their output for distribution.
+    if data.get("projectType") != "signal-run":
+        verdict = verify(data, validation)
+        if verdict["status"] != "passed" or verdict["artifactDigest"] != body.artifactDigest:
+            raise fail(409, "stale_submission")
+    if (
+        result["capabilities"]
+        or not 0 < result["candidate"]["inventory"]["files"][0]["bytes"] <= 32768
+    ):
+        raise fail(422, "marketplace_candidate_unsupported")
+    return validation
 
 
 class Prepare(Candidate):
@@ -174,13 +198,8 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
         raise fail(409, "stale_submission")
 
     data = selected_submission()
-    if data.get("projectType") != "signal-run":
-        raise fail(404, "marketplace_draft_unavailable")
-    studio.check_preview_target(data, body.submissionId, body.artifactDigest)
-    validation = data["validationEnvelope"]
+    validation = require_marketplace_candidate(data, body, member)
     result = validation["result"]
-    if result["submittedBy"] != member:
-        raise fail(403, "creator_submission_required")
     manifest = data["signedManifest"]["manifest"]
     coordinates = {
         "projectId": manifest["projectId"],
@@ -264,7 +283,7 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
             **info,
             "state": "prefill",
             "listing": {
-                "title": "Signal Run",
+                "title": studio.project_info(job_id, data.get("projectType", "greeting"))["label"],
                 "summary": manifest["brief"][:280],
                 "version": "0.1.0",
                 "audience": "private_review",
@@ -278,7 +297,10 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
         }
     if isinstance(body, (ReviewStatus, ReviewChange)):
         reviewed = review_receipt(answer, coordinates, body, result["manifestDigest"])
-        check_current(body.draftId, reviewed.get("privateApproval", {}).get("listingDigest"))
+        with db.transaction():
+            check_current(body.draftId, reviewed.get("privateApproval", {}).get("listingDigest"))
+            if reviewed["status"] == "withdrawn":
+                dispatch.withdraw(db, job_id, body.submissionId, body.draftId)
         if (
             reviewed["status"] == "approved_private"
             and host.marketplace_distribution_enabled()
