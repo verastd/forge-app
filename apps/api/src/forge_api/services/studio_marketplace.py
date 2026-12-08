@@ -270,7 +270,7 @@ def review_draft(db: StateDB, member: str, job_id: str, body: DraftAction) -> Do
                 "audience": "private_review",
                 "assetUse": "",
                 "ownership": "",
-                "license": "",
+                "license": "Multyverz free pilot, play only",
                 "price": "free",
                 "additionalCost": "none",
                 "dataAccess": "none",

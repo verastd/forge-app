@@ -108,7 +108,8 @@ def test_prepare_create_retry_and_reopen(game, client, monkeypatch):
     assert prefill["state"] == "prefill" and prefill["artifactDigest"] == target["artifactDigest"]
     assert prefill["capabilities"] == [] and prefill["checks"]["gameBuild"] == "passed"
     assert prefill["assetRights"]["section"] == "assetRights"
-    assert prefill["listing"]["license"] == "" and prefill["listing"]["ownership"] == ""
+    assert prefill["listing"]["license"] == "Multyverz free pilot, play only"
+    assert prefill["listing"]["ownership"] == ""
     assert [r["action"] for r in server["calls"]] == ["read"]
     listing = {
         **prefill["listing"],

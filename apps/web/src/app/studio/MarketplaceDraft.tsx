@@ -16,10 +16,12 @@ type Review = {
     starterSource: { path: string; digest: string }[]; externalAssets: string[];
   } };
 };
+const FREE_PILOT_LICENSE = 'Multyverz free pilot, play only';
+
 const fields = [
   ['title', 'Listing title', 80], ['summary', 'Description', 280], ['version', 'Listing version', 32],
   ['assetUse', 'Assets used and where they came from', 280],
-  ['ownership', 'Who owns this game and its assets?', 280], ['license', 'Distribution license', 40],
+  ['ownership', 'Who owns this game and its assets?', 280],
 ] as const;
 const messages: Record<string, string> = {
   play_required: 'Play this version privately before preparing its listing.',
@@ -59,7 +61,9 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived
       if (controller.signal.aborted) return;
       if (result.jobId !== jobId || result.submissionId !== submissionId || result.artifactDigest !== artifactDigest)
         throw new StudioError('stale_submission', 409);
-      setReview(result);
+      setReview(result.state === 'prefill'
+        ? { ...result, listing: { ...result.listing, license: result.listing.license || FREE_PILOT_LICENSE } }
+        : result);
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (reason instanceof StudioError && ([401, 403, 404].includes(reason.status) ||
@@ -94,6 +98,9 @@ export function MarketplaceDraft({ jobId, submissionId, artifactDigest, archived
             pattern={name === 'version' ? '(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)' : undefined}
             onChange={event => setReview({ ...review, listing: { ...review.listing, [name]: event.target.value } })} />
         </label>)}
+        <label>Distribution license
+          <input value={review.listing.license} readOnly />
+        </label>
         {saved ? <p role="status">Private draft reference <code>{review.draftId}</code></p>
           : <button disabled={busy} type="submit">Save private review draft</button>}
       </form>
