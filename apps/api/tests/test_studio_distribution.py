@@ -1,6 +1,7 @@
 """Creator consent through a signed-in Studio receipt and checked public release materials."""
 
 import base64
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -15,7 +16,7 @@ from forge_api.services.studio_contract import canonical, doc_hash, fail
 from forge_api.services.studio_distribution_proof import matches_free_distribution
 from forge_api.services.studio_marketplace import CALLBACK
 
-from .test_studio import setup  # noqa: F401
+from .test_studio import PROPERTY_REF, setup  # noqa: F401
 from .test_studio_marketplace import enable_saved_game, game  # noqa: F401
 
 
@@ -132,6 +133,17 @@ def test_only_an_explicit_current_creator_decision_is_signed(approved, game, cli
     worker = {"Authorization": "Bearer " + token}
     monkeypatch.setenv("FORGE_STUDIO_RELEASE_DISPATCH_TOKEN", token)
     assert client.post(claim, headers=game[1]).status_code == 403
+    scope_env = "FORGE_STUDIO_RELEASE_DISPATCH_SCOPE"
+    monkeypatch.delenv(scope_env, raising=False)
+    assert client.post(claim, headers=worker).status_code == 503
+    monkeypatch.setenv(scope_env, "{}")
+    assert client.post(claim, headers=worker).status_code == 503
+    coordinator_scope = {
+        "plugin": offer["scope"]["pluginId"],
+        "publisher": offer["scope"]["publisherRef"],
+        "property_ref": PROPERTY_REF,
+    }
+    monkeypatch.setenv(scope_env, json.dumps(coordinator_scope))
     assert client.post(claim, headers=worker).json() == {"release": None}
     assert (
         offer["scope"]["publicListing"]["assetUse"] == saved["listing"]["assetUse"]
@@ -166,6 +178,9 @@ def test_only_an_explicit_current_creator_decision_is_signed(approved, game, cli
     assert confirmed == post(read).json() == post(authorize).json()
     assert confirmed == post({**authorize, "requestId": str(uuid4())}).json()
     assert confirmed["consentReceipt"]["consent"]["publicationAuthorized"] is False
+    with monkeypatch.context() as foreign:
+        foreign.setenv(scope_env, json.dumps({**coordinator_scope, "property_ref": str(uuid4())}))
+        assert client.post(claim, headers=worker).json() == {"release": None}
     dispatched = client.post(claim, headers=worker)
     assert dispatched.headers["cache-control"] == "private, no-store"
     work = dispatched.json()["release"]
@@ -190,6 +205,10 @@ def test_only_an_explicit_current_creator_decision_is_signed(approved, game, cli
     evidence = "/api/studio/release-dispatch/evidence"
     lease = {k: completion[k] for k in ("scopeDigest", "leaseId")}
     assert client.post(evidence, headers=game[1], json=lease).status_code == 403
+    with monkeypatch.context() as unconfigured:
+        unconfigured.delenv(scope_env)
+        assert client.post(evidence, headers=worker, json=lease).status_code == 503
+        assert client.post(finish, headers=worker, json=completion).status_code == 503
     packet = client.post(evidence, headers=worker, json=lease).json()
     assert packet["distributionConsent"] == confirmed["consentReceipt"]
     assert set(packet) == {

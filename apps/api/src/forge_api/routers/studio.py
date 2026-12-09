@@ -67,7 +67,7 @@ class ReleaseCoordinatorScope(Wire):
 
 def require_release_coordinator(
     authorization: Annotated[str | None, Header()] = None,
-) -> studio_release_dispatch.ReleaseScope | None:
+) -> studio_release_dispatch.ReleaseScope:
     """The coordinator identity is independent of browser sessions and general Studio keys."""
     token = os.environ.get("FORGE_STUDIO_RELEASE_DISPATCH_TOKEN", "")
     if len(token) < 32 or not host.marketplace_distribution_enabled():
@@ -77,8 +77,8 @@ def require_release_coordinator(
     ):
         raise fail(403, "release_dispatch_denied")
     raw_scope = os.environ.get("FORGE_STUDIO_RELEASE_DISPATCH_SCOPE")
-    if raw_scope is None:
-        return None
+    if not raw_scope:
+        raise fail(503, "release_dispatch_unavailable")
     try:
         scope = ReleaseCoordinatorScope.model_validate(json.loads(raw_scope))
     except ValueError as exc:
@@ -86,9 +86,7 @@ def require_release_coordinator(
     return studio_release_dispatch.ReleaseScope(scope.plugin, scope.publisher, scope.property_ref)
 
 
-Coordinator = Annotated[
-    studio_release_dispatch.ReleaseScope | None, Depends(require_release_coordinator)
-]
+Coordinator = Annotated[studio_release_dispatch.ReleaseScope, Depends(require_release_coordinator)]
 
 
 class ReleaseLease(Wire):

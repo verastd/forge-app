@@ -13,7 +13,14 @@ from forge_api.services.studio_contract import doc_hash, fail, signed
 from forge_api.services.studio_marketplace import CALLBACK
 
 from .studio_game_helpers import install_game
-from .test_studio import finalize_body, job, proof, setup, worker_evidence  # noqa: F401
+from .test_studio import (  # noqa: F401
+    PROPERTY_REF,
+    finalize_body,
+    job,
+    proof,
+    setup,
+    worker_evidence,
+)
 
 
 @pytest.fixture
@@ -51,7 +58,7 @@ def game(client, setup, tmp_path, monkeypatch, request):  # noqa: F811
             return {
                 **target,
                 "jobId": result["jobId"],
-                "propertyRef": "property-test",
+                "propertyRef": PROPERTY_REF,
                 "ownerEpoch": "epoch-7",
                 "state": server["state"],
                 "revision": 4,

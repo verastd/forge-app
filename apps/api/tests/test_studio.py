@@ -40,6 +40,7 @@ V = json.loads(
 )
 ROUTE = "/api/studio"
 CODE = "a" * 43
+PROPERTY_REF = "8ed1beea-76b9-4de9-bff0-bc85c972496e"
 
 
 def proof(operation="context", **fields):
@@ -50,7 +51,7 @@ def proof(operation="context", **fields):
         "relationship": "owner",
         "operation": operation,
         "subjectRef": "subject-owner",
-        "propertyRef": "property-test",
+        "propertyRef": PROPERTY_REF,
         "ownerEpoch": "epoch-7",
         "blklot": "7247028",
         "evidenceRef": "test-check",
@@ -76,7 +77,7 @@ def setup(monkeypatch, tmp_path, auth_headers):
             "acceptance",
         )
     }
-    starter.update(m["filePolicy"], source=V["baseText"])
+    starter.update(m["filePolicy"], source=V["baseText"], propertyId=PROPERTY_REF)
     path = tmp_path / "starter.json"
     path.write_bytes(canonical(starter))
     monkeypatch.setenv("FORGE_STUDIO_STARTER", str(path))
