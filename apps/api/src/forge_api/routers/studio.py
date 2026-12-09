@@ -1,5 +1,6 @@
 """Same-origin Studio BFF endpoints. Every private request needs a signed member assertion."""
 
+import json
 import os
 from secrets import compare_digest
 from typing import Annotated
@@ -18,7 +19,7 @@ from forge_api.services import studio_host as host
 from forge_api.services.identity import Identity, require_any_identity
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import Digest, Doc, Finalize, ProjectPins, Ref, Wire, fail
-from forge_api.services.studio_marketplace import Uuid
+from forge_api.services.studio_marketplace import PluginId, Uuid
 
 
 def gate(response: Response) -> None:
@@ -58,7 +59,15 @@ class PreviewTarget(Wire):
     artifactDigest: Digest
 
 
-def require_release_coordinator(authorization: Annotated[str | None, Header()] = None) -> None:
+class ReleaseCoordinatorScope(Wire):
+    plugin: PluginId
+    publisher: Ref
+    property_ref: Uuid
+
+
+def require_release_coordinator(
+    authorization: Annotated[str | None, Header()] = None,
+) -> studio_release_dispatch.ReleaseScope | None:
     """The coordinator identity is independent of browser sessions and general Studio keys."""
     token = os.environ.get("FORGE_STUDIO_RELEASE_DISPATCH_TOKEN", "")
     if len(token) < 32 or not host.marketplace_distribution_enabled():
@@ -67,6 +76,19 @@ def require_release_coordinator(authorization: Annotated[str | None, Header()] =
         authorization.encode(), ("Bearer " + token).encode()
     ):
         raise fail(403, "release_dispatch_denied")
+    raw_scope = os.environ.get("FORGE_STUDIO_RELEASE_DISPATCH_SCOPE")
+    if raw_scope is None:
+        return None
+    try:
+        scope = ReleaseCoordinatorScope.model_validate(json.loads(raw_scope))
+    except ValueError as exc:
+        raise fail(503, "release_dispatch_unavailable") from exc
+    return studio_release_dispatch.ReleaseScope(scope.plugin, scope.publisher, scope.property_ref)
+
+
+Coordinator = Annotated[
+    studio_release_dispatch.ReleaseScope | None, Depends(require_release_coordinator)
+]
 
 
 class ReleaseLease(Wire):
@@ -78,19 +100,21 @@ class ReleaseCompletion(ReleaseLease):
     outcome: studio_release_dispatch.Outcome
 
 
-@router.post("/release-dispatch/claim", dependencies=[Depends(require_release_coordinator)])
-def claim_release(db: DB) -> Doc:
-    return {"release": studio_release_dispatch.claim(db)}
+@router.post("/release-dispatch/claim")
+def claim_release(db: DB, scope: Coordinator) -> Doc:
+    return {"release": studio_release_dispatch.claim(db, scope)}
 
 
-@router.post("/release-dispatch/evidence", dependencies=[Depends(require_release_coordinator)])
-def read_release_evidence(body: ReleaseLease, db: DB) -> Doc:
-    return studio_release_dispatch.evidence(db, body.scopeDigest, body.leaseId)
+@router.post("/release-dispatch/evidence")
+def read_release_evidence(body: ReleaseLease, db: DB, scope: Coordinator) -> Doc:
+    return studio_release_dispatch.evidence(db, body.scopeDigest, body.leaseId, scope)
 
 
-@router.post("/release-dispatch/finish", dependencies=[Depends(require_release_coordinator)])
-def finish_release(body: ReleaseCompletion, db: DB) -> Doc:
-    studio_release_dispatch.finish(db, body.scopeDigest, body.leaseId, body.outcome)
+@router.post("/release-dispatch/finish")
+def finish_release(body: ReleaseCompletion, db: DB, scope: Coordinator) -> Doc:
+    if body.outcome == "renew" and scope is None:
+        raise fail(422, "release_renewal_not_enabled")
+    studio_release_dispatch.finish(db, body.scopeDigest, body.leaseId, body.outcome, scope)
     return {"recorded": True}
 
 

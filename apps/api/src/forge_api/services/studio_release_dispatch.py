@@ -1,6 +1,7 @@
 """Durable handoff of creator-authorized releases to the release coordinator."""
 
 import time
+from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
@@ -10,7 +11,16 @@ from forge_api.services.studio_contract import Doc, doc_hash, fail
 
 _LEASE_SECONDS = 180
 _REVIEW_RECHECK_SECONDS = 120
-Outcome = Literal["processed", "retry", "needs_review", "rejected"]
+_RENEW_SECONDS = 45
+Outcome = Literal["processed", "renew", "retry", "needs_review", "rejected"]
+
+
+@dataclass(frozen=True)
+class ReleaseScope:
+    plugin: str
+    publisher: str
+    property_ref: str
+
 
 register_schema(
     "studio_release_dispatch_v1",
@@ -52,7 +62,7 @@ def enqueue(db: StateDB, scope: Doc, scope_digest: str) -> None:
     db.execute(
         """UPDATE studio_release_dispatch SET status='withdrawn', lease=NULL, lease_until=0
         WHERE job=? AND submission=? AND draft=? AND scope_digest<>?
-        AND status IN ('queued','running','needs_review')""",
+        AND status IN ('queued','running','needs_review','published')""",
         (scope["jobId"], scope["submissionId"], scope["draftId"], scope_digest),
     )
 
@@ -61,20 +71,27 @@ def withdraw(db: StateDB, job: str, submission: str, draft: str) -> None:
     db.execute(
         """UPDATE studio_release_dispatch SET status='withdrawn', lease=NULL, lease_until=0
         WHERE job=? AND submission=? AND draft=?
-        AND status IN ('queued','running','needs_review')""",
+        AND status IN ('queued','running','needs_review','published')""",
         (job, submission, draft),
     )
 
 
-def claim(db: StateDB) -> Doc | None:
+def claim(db: StateDB, scope: ReleaseScope | None = None) -> Doc | None:
     now = int(time.time())
     with db.transaction():
+        selection = ""
+        params: tuple[int | str, ...] = (now,)
+        if scope is not None:
+            selection = """AND o.plugin=? AND EXISTS (
+                SELECT 1 FROM studio_jobs j WHERE j.id=o.job AND j.member=? AND j.property=?)"""
+            params += (scope.plugin, scope.publisher, scope.property_ref)
         row = db.query_one(
-            """SELECT scope_digest,job,submission,draft,approval,plugin,version,attempts
-            FROM studio_release_dispatch
-            WHERE status IN ('queued','running','needs_review') AND due_at<=?
+            f"""SELECT scope_digest,job,submission,draft,approval,plugin,version,attempts
+            FROM studio_release_dispatch o
+            WHERE status IN ('queued','running','needs_review','published')
+            AND due_at<=? {selection}
             ORDER BY due_at,scope_digest LIMIT 1""",
-            (now,),
+            params,
         )
         if row is None:
             return None
@@ -98,40 +115,59 @@ def claim(db: StateDB) -> Doc | None:
     }
 
 
-def finish(db: StateDB, scope_digest: str, lease: str, outcome: Outcome) -> None:
+def finish(
+    db: StateDB, scope_digest: str, lease: str, outcome: Outcome, scope: ReleaseScope | None = None
+) -> None:
     now = int(time.time())
     with db.transaction():
         row = db.query_one(
-            """SELECT attempts FROM studio_release_dispatch WHERE scope_digest=?
+            """SELECT o.attempts,o.plugin,j.member,j.property FROM studio_release_dispatch o
+            LEFT JOIN studio_jobs j ON j.id=o.job WHERE scope_digest=?
             AND lease=? AND status='running' AND lease_until>?""",
             (scope_digest, lease, now),
         )
         if row is None:
             raise fail(409, "release_lease_expired")
-        status = "queued" if outcome == "retry" else outcome
+        check_scope(row, scope)
+        status = {"retry": "queued", "renew": "published"}.get(outcome, outcome)
         delay = 0
         if outcome == "retry":
             delay = min(900, 5 * (2 ** min(row["attempts"], 8)))
         elif outcome == "needs_review":
             delay = _REVIEW_RECHECK_SECONDS
+        elif outcome == "renew":
+            delay = _RENEW_SECONDS
         db.execute(
-            """UPDATE studio_release_dispatch SET status=?, due_at=?, lease=NULL, lease_until=0
+            """UPDATE studio_release_dispatch SET status=?, due_at=?, lease=NULL, lease_until=0,
+            attempts=CASE WHEN ?='published' THEN 0 ELSE attempts END
             WHERE scope_digest=?""",
-            (status, now + delay, scope_digest),
+            (status, now + delay, status, scope_digest),
         )
 
 
-def evidence(db: StateDB, scope_digest: str, lease: str) -> Doc:
+def check_scope(row: Doc, scope: ReleaseScope | None) -> None:
+    if scope is not None and (row["plugin"], row["member"], row["property"]) != (
+        scope.plugin,
+        scope.publisher,
+        scope.property_ref,
+    ):
+        raise fail(409, "release_lease_expired")
+
+
+def evidence(
+    db: StateDB, scope_digest: str, lease: str, worker_scope: ReleaseScope | None = None
+) -> Doc:
     """Read the exact sealed submission, even after the creator starts a new draft."""
     with db.transaction():
         row = db.query_one(
-            """SELECT o.job,o.submission,o.draft,o.approval,o.plugin,o.version,j.member
+            """SELECT o.job,o.submission,o.draft,o.approval,o.plugin,o.version,j.member,j.property
             FROM studio_release_dispatch o JOIN studio_jobs j ON j.id=o.job
             WHERE o.scope_digest=? AND o.lease=? AND o.status='running' AND o.lease_until>?""",
             (scope_digest, lease, int(time.time())),
         )
         if row is None:
             raise fail(409, "release_lease_expired")
+        check_scope(row, worker_scope)
         current = studio.load(db, row["job"])
         data = (
             current

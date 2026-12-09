@@ -61,3 +61,43 @@ def test_dispatch_concurrency_retry_and_withdrawal(tmp_path, monkeypatch):
     finally:
         first.close()
         second.close()
+
+
+def test_scoped_worker_cannot_claim_or_ack_another_property(tmp_path, monkeypatch):
+    db = StateDB(tmp_path / "scoped.db")
+    db.apply_schemas()
+    clock = [1200]
+    monkeypatch.setattr(dispatch.time, "time", lambda: clock[0])
+    target = dispatch.ReleaseScope("signal-run", "gh:123", "property-a")
+    other = dispatch.ReleaseScope("signal-run", "gh:123", "property-b")
+    try:
+        for prop in (target.property_ref, other.property_ref):
+            db.execute(
+                """INSERT INTO studio_jobs(id,member,property,epoch,content)
+                VALUES (?,?,?,'test',X'AB')""",
+                (prop, target.publisher, prop),
+            )
+            scope = {
+                "jobId": prop,
+                "submissionId": prop,
+                "draftId": prop,
+                "approvalReceiptId": prop,
+                "pluginId": target.plugin,
+                "version": "0.1.1",
+            }
+            with db.transaction():
+                dispatch.enqueue(db, scope, doc_hash(scope))
+        first = dispatch.claim(db, target)
+        assert first["jobId"] == target.property_ref
+        assert dispatch.claim(db, target) is None
+        with pytest.raises(ApiError, match="release_lease_expired"):
+            dispatch.finish(db, first["scopeDigest"], first["leaseId"], "renew", other)
+        dispatch.finish(db, first["scopeDigest"], first["leaseId"], "renew", target)
+        assert dispatch.claim(db, target) is None
+        clock[0] += 45
+        renewed = dispatch.claim(db, target)
+        assert renewed["scopeDigest"] == first["scopeDigest"] and renewed["attempt"] == 1
+        still_queued = dispatch.claim(db, other)
+        assert still_queued["jobId"] == other.property_ref
+    finally:
+        db.close()
