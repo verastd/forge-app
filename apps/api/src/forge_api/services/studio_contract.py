@@ -19,6 +19,7 @@ from forge_api.services.errors import ApiError
 Doc = dict[str, Any]
 Ref = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+STUDIO_PRODUCT_ID = r"^studio-[0-9a-f]{32}$"
 PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?")
 
@@ -53,9 +54,10 @@ class ProjectType(NamedTuple):
     label: str
     starter_env: str
     references_env: str
-    release: ProjectPins | Literal["installed-greeting"] | None
+    release: ProjectPins | Literal["installed-greeting", "installed-browser-game"] | None
     build_check: str
     plugin_id: str | None = None
+    assign_product: bool = False
 
 
 # Promote a type only after its package, validator and host preview work together.
@@ -74,6 +76,15 @@ PROJECT_TYPES = {
         None,
         "gameBuild",
         "signal-run",
+    ),
+    "browser-game": ProjectType(
+        "Browser game",
+        "FORGE_STUDIO_SIGNAL_RUN_STARTER",
+        "FORGE_STUDIO_SIGNAL_RUN_REFERENCES",
+        "installed-browser-game",
+        "gameBuild",
+        "signal-run",
+        assign_product=True,
     ),
 }
 
@@ -289,7 +300,16 @@ def game_consumer(starter: Starter) -> GameConsumer:
         raise fail(503, "game_package_unavailable") from exc
 
 
-def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str) -> Doc:
+def start_job(
+    starter: Starter,
+    actor: str,
+    tenant: str,
+    epoch: str,
+    brief: str,
+    *,
+    project_id: str,
+    product_id: str | None,
+) -> Doc:
     pins = starter.model_dump(
         include={
             "sdk",
@@ -301,7 +321,7 @@ def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str)
             "acceptance",
         }
     )
-    job_id, project_id, submission_id = new_id(), new_id(), new_id()
+    job_id, submission_id = new_id(), new_id()
     now = timestamp()
     manifest = signed(
         "manifest",
@@ -312,6 +332,7 @@ def start_job(starter: Starter, actor: str, tenant: str, epoch: str, brief: str)
             "issuedAt": now,
             "tenantId": tenant,
             "projectId": project_id,
+            **({"marketplaceProductId": product_id} if product_id is not None else {}),
             "jobId": job_id,
             "propertyId": starter.propertyId,
             "ownershipEpoch": epoch,

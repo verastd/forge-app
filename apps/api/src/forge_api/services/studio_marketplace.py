@@ -44,13 +44,13 @@ class Candidate(Wire):
 def require_marketplace_candidate(data: Doc, body: Candidate, member: str) -> Doc:
     """Bind the authenticated creator to a signed, single-entry browser build."""
     studio.check_preview_target(data, body.submissionId, body.artifactDigest)
-    validation = data["validationEnvelope"]
+    validation: Doc = data["validationEnvelope"]
     result = validation["result"]
     if result["submittedBy"] != member:
         raise fail(403, "creator_submission_required")
-    # Signal Run was already verified by check_preview_target. Other profiles use
+    # Browser games were already verified by check_preview_target. Other profiles use
     # the same signed validation path before accepting their output for distribution.
-    if data.get("projectType") != "signal-run":
+    if "gameConsumer" not in data:
         verdict = verify(data, validation)
         if verdict["status"] != "passed" or verdict["artifactDigest"] != body.artifactDigest:
             raise fail(409, "stale_submission")

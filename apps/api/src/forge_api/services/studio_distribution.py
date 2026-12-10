@@ -1,4 +1,4 @@
-"""Creator consent for a single free Signal Run listing on the existing Studio receipt."""
+"""Creator consent for a free listing on the existing Studio receipt."""
 
 from typing import Literal
 
@@ -126,6 +126,8 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
     data = studio.load(db, job_id)
     validation = require_marketplace_candidate(data, body, member)
     result = validation["result"]
+    manifest = data["signedManifest"]
+    plugin_id = manifest["manifest"].get("marketplaceProductId", result["candidate"]["pluginId"])
     if data.get("marketplaceDraftId") != body.draftId:
         raise fail(409, "marketplace_review_changed")
     coordinates = {
@@ -152,7 +154,7 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
         "approvalReceiptId": body.approvalReceiptId,
         "revision": body.expectedRevision,
         "publisherRef": member,
-        "pluginId": result["candidate"]["pluginId"],
+        "pluginId": plugin_id,
         "studioManifestDigest": result["manifestDigest"],
         "privateListingDigest": doc_hash(listing),
         "version": listing["version"],
@@ -188,6 +190,7 @@ def distribution(db: StateDB, member: str, job_id: str, body: DistributionAction
         current = studio.load(db, job_id)
         if (
             current["job"]["currentSubmissionId"] != body.submissionId
+            or current["signedManifest"]["manifestDigest"] != manifest["manifestDigest"]
             or current.get("validationEnvelope", {}).get("resultDigest")
             != coordinates["resultDigest"]
             or current.get("marketplaceDraftId") != body.draftId

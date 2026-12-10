@@ -9,11 +9,15 @@ from urllib.parse import urlsplit
 import httpx
 
 from forge_api.services.errors import ApiError
-from forge_api.services.studio_contract import Doc, fail
+from forge_api.services.studio_contract import STUDIO_PRODUCT_ID, Doc, fail
 
 LOT = "7247028"
 STAGING_BROWSER_ORIGIN = "https://multyverz-meadowbrook-staging.vercel.app"
 STAGING_CALLBACK_ORIGIN = "https://multyverz-meadowbrook-callbacks-staging.vercel.app"
+PRODUCT_CALLBACK = "/api/forge/studio/product"
+PRODUCT_PREVIEW = re.compile(
+    r"https://multyverz-meadowbrook-callbacks-[a-z0-9]{9}-vera-3343\.vercel\.app"
+)
 STUDIO_CALLBACK_PATHS = frozenset(
     {
         "/api/forge/studio/redeem",
@@ -21,6 +25,7 @@ STUDIO_CALLBACK_PATHS = frozenset(
         "/api/forge/studio/preview",
         "/api/forge/studio/release-state",
         "/api/forge/studio/marketplace-draft",
+        PRODUCT_CALLBACK,
     }
 )
 
@@ -54,6 +59,9 @@ def callback_refusal(response: httpx.Response, path: str) -> ApiError:
             body = None
         if isinstance(body, dict):
             code = body.get("error")
+            if path == PRODUCT_CALLBACK and response.status_code == 409:
+                if code == "studio_product_binding_conflict":
+                    return fail(409, "studio_product_binding_conflict")
             if path == "/api/forge/studio/marketplace-draft":
                 if response.status_code == 404 and code == "review_unavailable":
                     return fail(404, "marketplace_review_unavailable")
@@ -146,8 +154,40 @@ def call(path: str, body: Doc) -> Doc:
             or not edge.strip()
         ):
             raise fail(503, "integration_unavailable")
+        if path == PRODUCT_CALLBACK and "FORGE_STUDIO_PRODUCT_CALLBACK_ORIGIN" in os.environ:
+            callback = origin("FORGE_STUDIO_PRODUCT_CALLBACK_ORIGIN")
+            if callback != STAGING_CALLBACK_ORIGIN and not PRODUCT_PREVIEW.fullmatch(callback):
+                raise fail(503, "integration_unavailable")
         return post_json(callback + path, "FORGE_STUDIO_HOST_TOKEN", body, edge_token=edge)
     return post_json(browser + path, "FORGE_STUDIO_HOST_TOKEN", body)
+
+
+def product_reservations_enabled() -> bool:
+    return os.environ.get("FORGE_STUDIO_MARKETPLACE_PRODUCT_IDS") == "1"
+
+
+def reserve_product(binding: Doc, project_id: str, member: str) -> str:
+    answer = call(
+        PRODUCT_CALLBACK,
+        {
+            "projectId": project_id,
+            "publisherRef": member,
+            "subjectRef": binding["subjectRef"],
+            "propertyRef": binding["propertyRef"],
+            "expectedEpoch": binding["ownerEpoch"],
+        },
+    )
+    plugin_id = answer.get("pluginId")
+    if (
+        type(answer.get("schemaVersion")) is not int
+        or answer["schemaVersion"] != 1
+        or answer.get("projectId") != project_id
+        or answer.get("publisherRef") != member
+        or not isinstance(plugin_id, str)
+        or not re.fullmatch(STUDIO_PRODUCT_ID, plugin_id)
+    ):
+        raise fail(503, "invalid_studio_product")
+    return plugin_id
 
 
 def parse_time(value: object) -> float:

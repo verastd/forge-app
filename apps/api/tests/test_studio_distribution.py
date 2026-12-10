@@ -16,7 +16,7 @@ from forge_api.services.studio_contract import canonical, doc_hash, fail
 from forge_api.services.studio_distribution_proof import matches_free_distribution
 from forge_api.services.studio_marketplace import CALLBACK
 
-from .test_studio import PROPERTY_REF, setup  # noqa: F401
+from .test_studio import ASSIGNED_PRODUCT, PROPERTY_REF, setup  # noqa: F401
 from .test_studio_marketplace import enable_saved_game, game  # noqa: F401
 
 
@@ -91,13 +91,19 @@ def approved(game, client, monkeypatch):  # noqa: F811
     return post, saved, receipt, context, target
 
 
-@pytest.mark.parametrize("game", [None], indirect=True)
-def test_host_enrolled_non_game_identity_is_bound_to_its_signed_build(approved, monkeypatch):
-    post, _, _, context, target = approved
+@pytest.mark.parametrize(
+    ("game", "plugin_id"),
+    [(None, "local-plugin"), ("browser-game", ASSIGNED_PRODUCT)],
+    indirect=["game"],
+)
+def test_marketplace_identity_is_bound_to_its_signed_build_and_consent(
+    approved, plugin_id, monkeypatch
+):
+    post, saved, _, context, target = approved
     monkeypatch.setenv("FORGE_STUDIO_FREE_DISTRIBUTION", "1")
     read = {"action": "distribution_status", **target}
     offer = post(read).json()
-    assert offer["scope"]["pluginId"] == "local-plugin"
+    assert offer["scope"]["pluginId"] == plugin_id
     authorization = {
         **target,
         "action": "authorize_free_distribution",
@@ -107,9 +113,30 @@ def test_host_enrolled_non_game_identity_is_bound_to_its_signed_build(approved, 
     with monkeypatch.context() as swapped:
         swapped.setitem(context, "pluginId", "some-other-product")
         assert post(authorization).status_code == 503
-    assert post(authorization).json()["consentReceipt"]["consent"]["scope"] == offer["scope"]
+    consent = post(authorization).json()["consentReceipt"]
+    assert consent["consent"]["scope"] == offer["scope"]
+    if plugin_id == ASSIGNED_PRODUCT:
+        data = studio.load(get_state_db(), saved["jobId"])
+        manifest = data["signedManifest"]
+        validation = data["validationEnvelope"]["result"]
+        assert (
+            manifest["manifest"]["marketplaceProductId"]
+            == validation["candidate"]["pluginId"]
+            == plugin_id
+        )
+        assert (
+            data["signedReceipt"]["receipt"]["submission"]["manifestDigest"]
+            == manifest["manifestDigest"]
+        )
+        assert consent["consent"]["scope"]["studioManifestDigest"] == manifest["manifestDigest"]
+        signer = Ed25519PrivateKey.from_private_bytes(
+            base64.b64decode(os.environ["FORGE_STUDIO_SIGNING_KEY"])
+        )
+        signer.public_key().verify(
+            base64.urlsafe_b64decode(consent["signature"] + "=="), canonical(consent["consent"])
+        )
     queued = get_state_db().query_one("SELECT plugin FROM studio_release_dispatch")
-    assert queued == {"plugin": "local-plugin"}
+    assert queued == {"plugin": plugin_id}
 
 
 def test_only_an_explicit_current_creator_decision_is_signed(approved, game, client, monkeypatch):  # noqa: F811

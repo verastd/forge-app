@@ -41,6 +41,7 @@ V = json.loads(
 ROUTE = "/api/studio"
 CODE = "a" * 43
 PROPERTY_REF = "8ed1beea-76b9-4de9-bff0-bc85c972496e"
+ASSIGNED_PRODUCT = "studio-" + "e" * 32
 
 
 def proof(operation="context", **fields):
@@ -101,6 +102,59 @@ def job(client, owner, *, project_type=None):
     req = client.post(ROUTE + "/jobs", headers=owner, json=body)
     assert req.status_code == 200
     return ROUTE + "/jobs/" + req.json()["jobId"]
+
+
+def test_product_reservation_reuses_pending_project_after_retry(
+    client, setup, tmp_path, monkeypatch
+):
+    from .studio_game_helpers import install_game
+
+    owner, other = setup
+    install_game(monkeypatch, tmp_path)
+    assert client.post(ROUTE + "/connect", headers=owner, json={"code": CODE}).status_code == 200
+    jobs = ROUTE + "/jobs"
+    create = {"projectType": "browser-game", "brief": "Build a round of signals."}
+    assert client.post(jobs, headers=owner, json=create).status_code == 422
+    monkeypatch.setenv("FORGE_STUDIO_MARKETPLACE_PRODUCT_IDS", "1")
+    previous = host.call
+    attempts = []
+
+    def reserve(path, request):
+        if path != host.PRODUCT_CALLBACK:
+            return previous(path, request)
+        attempts.append(request.copy())
+        assert get_state_db().query_one("SELECT project_id FROM studio_product_requests") == {
+            "project_id": request["projectId"],
+        }
+        if len(attempts) == 1:
+            raise fail(503, "integration_unavailable")
+        return {
+            "schemaVersion": 1,
+            "projectId": request["projectId"],
+            "publisherRef": request["publisherRef"] if len(attempts) > 2 else "gh:404",
+            "pluginId": ASSIGNED_PRODUCT,
+        }
+
+    monkeypatch.setattr(host, "call", reserve)
+    assert client.post(jobs, headers=other, json=create).status_code == 404
+    for error in ("integration_unavailable", "invalid_studio_product"):
+        response = client.post(jobs, headers=owner, json=create)
+        assert (response.status_code, response.json()["error"]) == (503, error)
+        assert get_state_db().query_one("SELECT id FROM studio_jobs") is None
+    response = client.post(jobs, headers=owner, json=create)
+    assert response.status_code == 200
+    assert client.post(jobs, headers=owner, json=create).json() == response.json()
+    assert len(attempts) == 3 and all(req == attempts[0] for req in attempts)
+    result = client.get(jobs + "/" + response.json()["jobId"], headers=owner).json()
+    manifest = result["signedManifest"]
+    assert manifest["manifest"]["projectId"] == attempts[0]["projectId"]
+    assert manifest["manifest"]["marketplaceProductId"] == ASSIGNED_PRODUCT
+    key = Ed25519PrivateKey.from_private_bytes(
+        base64.b64decode(os.environ["FORGE_STUDIO_SIGNING_KEY"])
+    )
+    key.public_key().verify(
+        base64.urlsafe_b64decode(manifest["signature"] + "=="), canonical(manifest["manifest"])
+    )
 
 
 def finalize_body(data):
@@ -334,7 +388,9 @@ def worker_evidence(data, project_type, monkeypatch):
     }
     candidate = {
         "entry": "index.html",
-        "pluginId": "signal-run" if project_type else "local-plugin",
+        "pluginId": manifest.get(
+            "marketplaceProductId", "signal-run" if project_type else "local-plugin"
+        ),
         "mediaType": "text/html; charset=utf-8",
         "artifactDigest": artifact["digest"],
         "inventory": output,
@@ -392,6 +448,8 @@ def worker_evidence(data, project_type, monkeypatch):
         data.update({k: private[k] for k in ("gameConsumer", "authorReferences")})
         body["dependencyLockDigest"] = doc_hash("test-worker-lock")
         body["checks"]["hostPreview"] = "pending"
+    if "marketplaceProductId" in manifest:
+        body["marketplaceProductId"] = manifest["marketplaceProductId"]
 
     def sign(result):
         return {

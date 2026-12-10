@@ -8,12 +8,14 @@ import pytest
 from forge_api.services import studio
 from forge_api.services import studio_host as host
 from forge_api.services import studio_validation as validator
+from forge_api.services.errors import ApiError
 from forge_api.services.state import get_state_db
 from forge_api.services.studio_contract import doc_hash, fail, signed
 from forge_api.services.studio_marketplace import CALLBACK
 
 from .studio_game_helpers import install_game
 from .test_studio import (  # noqa: F401
+    ASSIGNED_PRODUCT,
     PROPERTY_REF,
     finalize_body,
     job,
@@ -34,6 +36,21 @@ def game(client, setup, tmp_path, monkeypatch, request):  # noqa: F811
             "forge_api.services.studio_marketplace.read_reference",
             lambda data, section: {"section": section},
         )
+    if project_type == "browser-game":
+        monkeypatch.setenv("FORGE_STUDIO_MARKETPLACE_PRODUCT_IDS", "1")
+        previous = host.call
+
+        def reserve(path, request):
+            if path != host.PRODUCT_CALLBACK:
+                return previous(path, request)
+            return {
+                "schemaVersion": 1,
+                "projectId": request["projectId"],
+                "publisherRef": request["publisherRef"],
+                "pluginId": ASSIGNED_PRODUCT,
+            }
+
+        monkeypatch.setattr(host, "call", reserve)
     route = job(client, owner, project_type=project_type)
     data = client.get(route, headers=owner).json()
     data["signedReceipt"] = client.post(
@@ -41,6 +58,13 @@ def game(client, setup, tmp_path, monkeypatch, request):  # noqa: F811
     ).json()
     result, sign = worker_evidence(data, project_type, monkeypatch)
     envelope = sign(result)
+    if project_type == "browser-game":
+        stored = studio.load(get_state_db(), data["job"]["jobId"])
+        with pytest.raises(ApiError, match="invalid_validation_evidence"):
+            validator.verify(
+                stored,
+                sign({**result, "candidate": {**result["candidate"], "pluginId": "signal-run"}}),
+            )
     monkeypatch.setenv("FORGE_VALIDATOR_ORIGIN", "https://validator.example")
     monkeypatch.setattr(host, "post_json", lambda *args: envelope)
     validator.tick()

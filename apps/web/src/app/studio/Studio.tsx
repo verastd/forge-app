@@ -237,7 +237,7 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
       {item.signedReceipt && <details><summary>Submission receipt</summary><p><code>{item.signedReceipt.receipt.receiptId}</code> · {item.signedReceipt.receipt.fileCount} files</p></details>}
       {item.validation?.diagnostics?.map((d, i) => <p key={i}>{d.message}</p>)}
       {item.job.state === 'preview_requested' && item.validation?.artifactDigest && <ParcelRelease
-        noun={item.projectType === 'signal-run' ? 'game' : 'greeting'}
+        noun={item.projectType === 'signal-run' || item.projectType === 'browser-game' ? 'game' : 'greeting'}
         key={item.job.currentSubmissionId} jobId={item.job.jobId} submissionId={item.job.currentSubmissionId}
         artifact={item.validation.artifactDigest} onError={report} />}
       {(item.job.state === 'validation_rejected' || item.job.state === 'preview_requested') && <button disabled={busy} onClick={() => void run(async () => {

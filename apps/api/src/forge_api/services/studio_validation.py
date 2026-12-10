@@ -16,6 +16,7 @@ from forge_api.services.errors import ApiError
 from forge_api.services.state import StateDB, get_state_db
 from forge_api.services.studio_contract import (
     PROJECT_TYPES,
+    STUDIO_PRODUCT_ID,
     VALIDATION_PINS,
     Doc,
     GameConsumer,
@@ -81,7 +82,21 @@ def verify(data: Doc, envelope: Doc) -> Doc:
         ):
             raise ValueError
         checks = body["checks"]
-        game = data.get("projectType") == "signal-run"
+        profile = PROJECT_TYPES[data.get("projectType", "greeting")]
+        game = profile.build_check == "gameBuild"
+        plugin_id = profile.plugin_id
+        assigned = m.get("marketplaceProductId")
+        if profile.assign_product:
+            if (
+                not isinstance(assigned, str)
+                or not re.fullmatch(STUDIO_PRODUCT_ID, assigned)
+                or body.get("marketplaceProductId") != assigned
+                or doc_hash(m) != s["manifestDigest"]
+            ):
+                raise ValueError
+            plugin_id = assigned
+        elif assigned is not None or "marketplaceProductId" in body:
+            raise ValueError
         if game:
             consumer = GameConsumer.model_validate(data["gameConsumer"])
             if (
@@ -106,12 +121,11 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             }
         c = body["candidate"]
         files = c["inventory"]["files"]
-        profile = PROJECT_TYPES[data.get("projectType", "greeting")]
         if game:
             policy = data["authorReferences"]["hostPolicy"]
             if (
                 policy["sourcePin"] != m["hostPolicy"]
-                or policy["authorFields"]["pluginId"] != c["pluginId"]
+                or policy["authorFields"]["pluginId"] != profile.plugin_id
                 or c["inventory"].get("type") != "forge.validator.output-inventory.v1"
                 or c["inventory"].get("schemaVersion") != "1.0"
                 or len(files) != 1
@@ -123,7 +137,7 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             body["status"] != "passed"
             or body["diagnostics"]
             or checks.get(profile.build_check) != "passed"
-            or c["pluginId"] != (profile.plugin_id or os.environ["FORGE_STUDIO_PLUGIN_ID"])
+            or c["pluginId"] != (plugin_id or os.environ["FORGE_STUDIO_PLUGIN_ID"])
             or c["entry"] != "index.html"
             or c["mediaType"] != "text/html; charset=utf-8"
             or len(files) != 1

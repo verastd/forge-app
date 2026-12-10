@@ -73,6 +73,16 @@ register_schema(
     ],
 )
 
+register_schema(
+    "studio_product_requests_v1",
+    [
+        """CREATE TABLE IF NOT EXISTS studio_product_requests (
+            member TEXT NOT NULL, property TEXT NOT NULL, epoch TEXT NOT NULL,
+            project_type TEXT NOT NULL, project_id TEXT NOT NULL UNIQUE,
+            PRIMARY KEY(member,property,epoch,project_type))""",
+    ],
+)
+
 
 def count_connector_use(db: StateDB, member: str, action: Literal["edit", "finalize"]) -> None:
     """Called inside the Studio write transaction, after replay checks."""
@@ -198,7 +208,11 @@ def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
         existing = {row["project_type"] for row in rows}
         options = []
         for key, profile in PROJECT_TYPES.items():
-            if profile.release is None or key in existing:
+            if (
+                profile.release is None
+                or key in existing
+                or (profile.assign_product and not host.product_reservations_enabled())
+            ):
                 continue
             try:
                 starter, _ = installed_package(binding["propertyRef"], profile)
@@ -233,7 +247,11 @@ def create(
 ) -> Doc:
     binding = binding_for(db, member)
     profile = PROJECT_TYPES.get(project_type)
-    if profile is None or profile.release is None:
+    if (
+        profile is None
+        or profile.release is None
+        or (profile.assign_product and not host.product_reservations_enabled())
+    ):
         raise fail(422, "unsupported_project_type")
     return _create(db, member, binding, brief, project_type, profile, expected, actor=member)
 
@@ -271,29 +289,75 @@ def _create(
 ) -> Doc:
     until = host.recheck(binding, "draft")
     args = (member, binding["propertyRef"], binding["ownerEpoch"])
-    with db.transaction():
-        fence(db, member, binding, until)
-        type_column = stored_type_column(db)
+
+    def existing_job(type_column: str) -> str | None:
         row = db.query_one(
             "SELECT id FROM studio_jobs WHERE member=? AND property=? "
             f"AND epoch=? AND {type_column}=?",
             (*args, project_type),
         )
-        if row:
-            if expected:
-                manifest = load(db, row["id"])["signedManifest"]["manifest"]
-                if any(manifest[k] != v for k, v in expected.model_dump().items()):
-                    raise fail(409, "project_profile_changed")
-            fence(db, member, binding, until)
-            return {"jobId": row["id"]}
+        if not row:
+            return None
+        job_id: str = row["id"]
+        if expected:
+            manifest = load(db, job_id)["signedManifest"]["manifest"]
+            if any(manifest[k] != v for k, v in expected.model_dump().items()):
+                raise fail(409, "project_profile_changed")
+        return job_id
+
+    with db.transaction():
+        fence(db, member, binding, until)
+        if (job_id := existing_job(stored_type_column(db))) is not None:
+            return {"jobId": job_id}
         starter, evidence = installed_package(binding["propertyRef"], profile)
         if expected and (
             expected.template != starter.template
             or expected.validationProfile != starter.validationProfile
         ):
             raise fail(409, "project_profile_changed")
+        project_id = new_id()
+        if profile.assign_product:
+            coords = (*args, project_type)
+            db.execute(
+                "INSERT INTO studio_product_requests VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+                (*coords, project_id),
+            )
+            reserved = db.query_one(
+                """SELECT project_id FROM studio_product_requests
+                WHERE member=? AND property=? AND epoch=? AND project_type=?""",
+                coords,
+            )
+            if reserved is None:
+                raise fail(503, "studio_product_unavailable")
+            project_id = reserved["project_id"]
+
+    # Persist the retry key before calling the host. The host returns the same assignment
+    # after concurrent requests for the same project or a lost reply.
+    product_id = (
+        host.reserve_product(binding, project_id, member) if profile.assign_product else None
+    )
+    with db.transaction():
+        fence(db, member, binding, until)
+        type_column = stored_type_column(db)
+        if (job_id := existing_job(type_column)) is not None:
+            if product_id is not None:
+                manifest = load(db, job_id)["signedManifest"]["manifest"]
+                if (manifest["projectId"], manifest.get("marketplaceProductId")) != (
+                    project_id,
+                    product_id,
+                ):
+                    raise fail(503, "invalid_studio_product")
+            return {"jobId": job_id}
         tenant = "owner-" + hashlib.sha256(binding["subjectRef"].encode()).hexdigest()
-        data = start_job(starter, actor, tenant, binding["ownerEpoch"], brief)
+        data = start_job(
+            starter,
+            actor,
+            tenant,
+            binding["ownerEpoch"],
+            brief,
+            project_id=project_id,
+            product_id=product_id,
+        )
         data.update(projectType=project_type, **evidence)
         job_id = data["job"]["jobId"]
         values = (job_id, *args, pack(job_id, data))
@@ -415,7 +479,7 @@ def submission_status(db: StateDB, member: str, job_id: str, submission: str | N
             host.marketplace_reviews_enabled()
             and data.get("validation", {}).get("status") == "passed"
             and data.get("signedReceipt", {}).get("receipt", {}).get("submittedBy") == member
-            and (data.get("projectType") == "signal-run" or "marketplaceDraftId" in data)
+            and ("gameConsumer" in data or "marketplaceDraftId" in data)
         ):
             if not result["current"]:
                 result["lookupMarketplaceDraft"] = True
@@ -665,7 +729,7 @@ def revise(
 def check_preview_target(data: Doc, submission: str | None, artifact: str | None) -> None:
     if data["job"]["state"] != "preview_requested":
         raise fail(409, "preview_pending")
-    if data.get("projectType") == "signal-run":
+    if "gameConsumer" in data:
         from forge_api.services.studio_validation import verify
 
         if submission is None or artifact is None:
