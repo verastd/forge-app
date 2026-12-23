@@ -1,6 +1,6 @@
 # Hand-back: staging feature flags 404 (Claude, Dec 23, 2026)
 
-For the Codex Forge App session to integrate. Branch `claude/staging-same-origin-reads`, based on `main` 5b8f4ef (the release OVH staging runs).
+For the Codex Forge App session to integrate. Branch `claude/staging-same-origin-reads`, based on `main` 5b8f4ef (the release OVH staging runs). PR #86 was auto-closed by Foreman at G0 (no linked task), so integrate from the branch.
 
 ## Root cause
 
