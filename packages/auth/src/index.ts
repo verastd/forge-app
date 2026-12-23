@@ -23,6 +23,18 @@ export {
 export type { AuthorizeUrlParams, ExchangeCodeParams, FetchLike, GitHubUser, RevokeTokenParams } from './github.js';
 export { exchangeGoogleCode, fetchGoogleUser, googleAuthorizeUrl, googleHandle, isGoogleLogin, isGoogleSub } from './google.js';
 export type { GoogleAuthorizeUrlParams, GoogleExchangeParams, GoogleUser } from './google.js';
+export {
+  discordHandle,
+  exchangeSupabaseCode,
+  isDiscordLogin,
+  isDiscordSub,
+  isSupabaseProvider,
+  memberFromSupabaseUser,
+  SUPABASE_PROVIDERS,
+  supabaseAuthorizeUrl,
+  supabaseBaseUrl,
+} from './supabase.js';
+export type { SupabaseAuthorizeUrlParams, SupabaseConfig, SupabaseExchangeParams, SupabaseMember, SupabaseProvider } from './supabase.js';
 export { acceptSession, DEV_SESSION_SECRET, resolveSessionKeys, sessionAllowed } from './keys.js';
 export type { AcceptOptions, NoSessionKeys, SessionKeyEnv, SessionKeys } from './keys.js';
 export { createPkcePair, pkceChallenge } from './pkce.js';
@@ -35,6 +47,7 @@ export { isRepoAction, openTransaction, REPO_ACTIONS, sealTransaction } from './
 export type {
   AgentAttempt,
   GoogleAttempt,
+  SupabaseAttempt,
   RepoAction,
   RepoAttempt,
   SignInAttempt,

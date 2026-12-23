@@ -63,6 +63,8 @@ export async function GET(request: NextRequest): Promise<Response> {
   if (tx.purpose === 'repo') return signInFailed('state');
   // Nor is a Google sign-in, which only /auth/google/callback takes.
   if (tx.purpose === 'google') return signInFailed('state');
+  // Nor a Supabase one, which only /auth/supabase/callback takes.
+  if (tx.purpose === 'supabase') return signInFailed('state');
 
   const params = request.nextUrl.searchParams;
   if (!constantTimeEqual(params.get('state') ?? '', tx.state)) return signInFailed('state');

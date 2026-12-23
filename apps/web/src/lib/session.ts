@@ -10,8 +10,8 @@ import type { SessionClaims, SessionInput } from '@forge/auth';
 import { loadFlags } from '@forge/flags';
 import { cookies } from 'next/headers';
 
-import { githubAppConfig, githubRepoConfig, googleConfig, isProduction, sessionKeys } from './auth/config';
-import type { GitHubAppConfig } from './auth/config';
+import { githubAppConfig, githubRepoConfig, googleConfig, isProduction, sessionKeys, supabaseConfig } from './auth/config';
+import type { GitHubAppConfig, SupabaseSignInConfig } from './auth/config';
 import { visitorSession } from './auth/visitor';
 import { isDemoMode } from './mode';
 
@@ -59,6 +59,20 @@ export async function signInAvailability(): Promise<SignInAvailability> {
 export async function googleSignIn(): Promise<GitHubAppConfig | null> {
   const keys = sessionKeys();
   const config = googleConfig();
+  if (keys === null || keys.practiceOnly || isDemoMode() || config === null) return null;
+  const flags = await loadFlags();
+  return flags.github_signin ? config : null;
+}
+
+/**
+ * Supabase sign-in's settings (GitHub and Discord through Multyverz's
+ * project), or null while it is off: the practice build, keys only good for
+ * practice, the `github_signin` flag off, or no Supabase project configured.
+ * When it is on, /signin offers it in place of FORGE's own GitHub App.
+ */
+export async function supabaseSignIn(): Promise<SupabaseSignInConfig | null> {
+  const keys = sessionKeys();
+  const config = supabaseConfig();
   if (keys === null || keys.practiceOnly || isDemoMode() || config === null) return null;
   const flags = await loadFlags();
   return flags.github_signin ? config : null;

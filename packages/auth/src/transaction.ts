@@ -78,6 +78,17 @@ export type GoogleAttempt = {
   action?: undefined;
 };
 
+/** One sign-in attempt through Supabase (GitHub or Discord). Only the Supabase callback takes it. */
+export type SupabaseAttempt = {
+  state: string;
+  verifier: string;
+  next: string;
+  purpose: 'supabase';
+  taskId?: undefined;
+  rail?: undefined;
+  action?: undefined;
+};
+
 /** One authorization that starts an agent on a task. Never signs anyone in. */
 export type AgentAttempt = {
   state: string;
@@ -108,7 +119,7 @@ export type RepoAttempt = {
 };
 
 /** What callers seal. `sealTransaction` adds `iat` and `exp`. */
-export type TransactionInput = SignInAttempt | GoogleAttempt | AgentAttempt | RepoAttempt;
+export type TransactionInput = SignInAttempt | GoogleAttempt | SupabaseAttempt | AgentAttempt | RepoAttempt;
 
 export type TransactionClaims = TransactionInput & { iat: number; exp: number };
 
@@ -131,6 +142,9 @@ function readAttempt(value: unknown): TransactionInput | null {
     return { state, verifier, next };
   }
   if (purpose === 'google' && taskId === undefined && rail === undefined && action === undefined) {
+    return { state, verifier, next, purpose };
+  }
+  if (purpose === 'supabase' && taskId === undefined && rail === undefined && action === undefined) {
     return { state, verifier, next, purpose };
   }
   if (purpose === 'agent' && isTaskId(taskId) && isRail(rail) && action === undefined) {

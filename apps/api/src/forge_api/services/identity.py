@@ -47,6 +47,10 @@ _LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 # Someone signed in with Google (@forge/auth's google.ts): never a GitHub id or login.
 _GOOGLE_SUB = re.compile(r"google:[0-9]{1,40}")
 _GOOGLE_LOGIN = re.compile(r"g\.[a-z0-9](?:[a-z0-9-]{0,36})")
+# Someone signed in with Discord through Supabase (@forge/auth's supabase.ts): never a GitHub
+# id or login either.
+_DISCORD_SUB = re.compile(r"discord:[0-9]{1,25}")
+_DISCORD_LOGIN = re.compile(r"d\.[a-z0-9](?:[a-z0-9-]{0,36})")
 # Case-insensitive scheme, exactly one space, then the token (RFC 6750 §2.1).
 _BEARER = re.compile(r"bearer (\S+)", re.IGNORECASE | re.ASCII)
 
@@ -59,8 +63,8 @@ class InvalidAssertion(Exception):
 
 @dataclass(frozen=True)
 class Identity:
-    """A signed-in member: a GitHub user id and login, or a Google member's `google:<id>`
-    and `g.` handle."""
+    """A signed-in member: a GitHub user id and login, a Google member's `google:<id>`
+    and `g.` handle, or a Discord member's `discord:<id>` and `d.` handle."""
 
     sub: str
     login: str
@@ -73,19 +77,27 @@ class Identity:
 
     @property
     def member_id(self) -> str:
-        """Their id in the lobby and everything keyed by member: `gh:<id>` or `go:<id>`."""
+        """Their id in the lobby and everything keyed by member: `gh:`, `go:` or `dc:<id>`."""
         return member_id(self.sub)
 
 
 def member_id(sub: str) -> str:
-    """A member's id from their sub: `gh:<GitHub id>`, or `go:<id>` for `google:<id>`."""
-    return f"gh:{sub}" if _fullmatch(sub, _SUB) else f"go:{sub.removeprefix('google:')}"
+    """A member's id from their sub: `gh:<GitHub id>`, `go:<id>` for `google:<id>`, or
+    `dc:<id>` for `discord:<id>`."""
+    if _fullmatch(sub, _SUB):
+        return f"gh:{sub}"
+    if sub.startswith("discord:"):
+        return f"dc:{sub.removeprefix('discord:')}"
+    return f"go:{sub.removeprefix('google:')}"
 
 
 def _valid_pair(sub: object, login: object) -> bool:
-    """A GitHub id with a GitHub login, or a Google sub with a Google handle: never mixed."""
-    return (_fullmatch(sub, _SUB) and _fullmatch(login, _LOGIN)) or (
-        _fullmatch(sub, _GOOGLE_SUB) and _fullmatch(login, _GOOGLE_LOGIN)
+    """A GitHub id with a GitHub login, a Google sub with a Google handle, or a Discord sub
+    with a Discord handle: never mixed."""
+    return (
+        (_fullmatch(sub, _SUB) and _fullmatch(login, _LOGIN))
+        or (_fullmatch(sub, _GOOGLE_SUB) and _fullmatch(login, _GOOGLE_LOGIN))
+        or (_fullmatch(sub, _DISCORD_SUB) and _fullmatch(login, _DISCORD_LOGIN))
     )
 
 

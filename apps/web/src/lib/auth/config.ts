@@ -6,7 +6,7 @@
  * nothing but `@forge/auth` and the dependency-free `./api-url` and
  * `./repo-app` (no `@forge/flags`, no `node:` built-ins).
  */
-import { MIN_SECRET_LENGTH, resolveSessionKeys } from '@forge/auth';
+import { MIN_SECRET_LENGTH, resolveSessionKeys, supabaseBaseUrl } from '@forge/auth';
 import type { SessionKeys } from '@forge/auth';
 
 import { usableApiBase } from './api-url';
@@ -111,6 +111,28 @@ export function googleConfig(): GitHubAppConfig | null {
   const origin = publicOrigin();
   if (!clientId || !clientSecret || origin === null) return null;
   return { clientId, clientSecret, origin };
+}
+
+export interface SupabaseSignInConfig {
+  url: string;
+  anonKey: string;
+  origin: string;
+}
+
+/**
+ * Sign-in through a Supabase project's Auth (Multyverz's), offering GitHub and
+ * Discord from one account: FORGE_SUPABASE_URL (an https project URL, no
+ * path) and FORGE_SUPABASE_ANON_KEY (its publishable key, public by design),
+ * with the public origin, whose `/auth/supabase/callback` must be on the
+ * project's allowed redirect URLs. Null when any piece is missing or
+ * unusable, which leaves FORGE's own GitHub App sign-in as it was.
+ */
+export function supabaseConfig(): SupabaseSignInConfig | null {
+  const url = supabaseBaseUrl(process.env.FORGE_SUPABASE_URL);
+  const anonKey = process.env.FORGE_SUPABASE_ANON_KEY?.trim();
+  const origin = publicOrigin();
+  if (url === null || !anonKey || origin === null) return null;
+  return { url, anonKey, origin };
 }
 
 /**

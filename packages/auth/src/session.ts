@@ -14,6 +14,7 @@ import { SESSION_TTL_SECONDS } from './cookies.js';
 import { AuthError } from './errors.js';
 import { isAvatarUrl, isDisplayName, isGitHubLogin, isGitHubUserId } from './github.js';
 import { isGoogleLogin, isGoogleSub } from './google.js';
+import { isDiscordLogin, isDiscordSub } from './supabase.js';
 
 /** The shortest secret this package seals, opens or signs with. */
 export const MIN_SECRET_LENGTH = 32;
@@ -179,6 +180,7 @@ function readIdentity(value: unknown): SessionInput | null {
     !(
       (isGitHubUserId(sub) && isGitHubLogin(login)) ||
       (!demo && isGoogleSub(sub) && isGoogleLogin(login)) ||
+      (!demo && isDiscordSub(sub) && isDiscordLogin(login)) ||
       (demo && sub === 'demo' && isGitHubLogin(login))
     ) ||
     !isDisplayName(name) ||
@@ -212,7 +214,7 @@ function readSession(payload: Record<string, unknown>, now: number): SessionClai
 export async function sealSession(claims: SessionInput, secret: string, options?: TimeOptions): Promise<string> {
   const identity = readIdentity(claims);
   if (identity === null) {
-    throw new AuthError('invalid_claims', 'a session holds a valid GitHub or Google identity, or the practice account');
+    throw new AuthError('invalid_claims', 'a session holds a valid GitHub, Google or Discord identity, or the practice account');
   }
   return sealToken({ v: 1, ...identity }, secret, SESSION_INFO, SESSION_TTL_SECONDS, options);
 }
@@ -226,13 +228,15 @@ export async function sealSession(claims: SessionInput, secret: string, options?
  */
 /**
  * A signed-in member's id in the lobby and everything keyed by member:
- * `gh:<id>` for GitHub, `go:<id>` for Google; null for the practice account.
+ * `gh:<id>` for GitHub, `go:<id>` for Google, `dc:<id>` for Discord; null for
+ * the practice account.
  */
 export function memberId(session: Pick<SessionClaims, 'sub' | 'demo'>): string | null {
   const { sub, demo } = session;
   if (demo) return null;
   if (isGitHubUserId(sub)) return `gh:${sub}`;
-  return isGoogleSub(sub) ? `go:${(sub as string).slice('google:'.length)}` : null;
+  if (isGoogleSub(sub)) return `go:${(sub as string).slice('google:'.length)}`;
+  return isDiscordSub(sub) ? `dc:${(sub as string).slice('discord:'.length)}` : null;
 }
 
 /** Whether the session is a GitHub account (and so can do what needs one: contributing, the connector). */

@@ -52,7 +52,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   // The practice account is nobody on GitHub, so there is nobody to put in the room.
   if (session.demo) return jsonError(403, 'practice_session');
-  // `gh:<id>`, or `go:<id>` for a Google member: never one passing for the other.
+  // `gh:<id>`, `go:<id>` for a Google member or `dc:<id>` for a Discord one: never one passing for another.
   const identity = memberId(session);
   if (identity === null) return jsonError(403, 'practice_session');
   if (!fromThisOrigin(request)) return jsonError(403, 'bad_origin');
