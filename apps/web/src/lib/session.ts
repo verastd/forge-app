@@ -81,14 +81,15 @@ export async function supabaseSignIn(): Promise<SupabaseSignInConfig | null> {
 /**
  * FORGE's OAuth App for "your copy" and "Send for review" (Phase 7), or null
  * while that is off: its settings are missing or unusable
- * (`githubRepoConfig`), or sign-in here isn't GitHub, since only a GitHub
- * account can have a copy. The task page shows the three steps only when this
+ * (`githubRepoConfig`), or no GitHub sign-in here (FORGE's own GitHub App or
+ * GitHub through Supabase), since only a GitHub account can have a copy. The task page shows the three steps only when this
  * is set, and `POST /auth/github/repo` and its callback check it again.
  */
 export async function repoApp(): Promise<GitHubAppConfig | null> {
   const config = githubRepoConfig();
   if (config === null) return null;
-  return (await signInAvailability()) === 'github' ? config : null;
+  if ((await signInAvailability()) === 'github') return config;
+  return (await supabaseSignIn()) !== null ? config : null;
 }
 
 /**
