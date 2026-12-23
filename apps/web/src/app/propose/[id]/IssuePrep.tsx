@@ -76,6 +76,10 @@ export function IssuePrep({ proposalId, draft, spec }: { proposalId: number; dra
       </p>
       <p className="faint">Title: {prepared.title}</p>
       <p className="faint">Labels: {prepared.labels.join(', ')}</p>
+      <p className="faint">
+        GitHub&apos;s form applies only labels the repo already has. If <code>forge-proposal:{proposalId}</code> or the
+        size label is missing there, create it under the repo&apos;s Labels first, or add it to the issue afterwards.
+      </p>
       <label htmlFor="issue-prep-body" className="faint">
         Issue text
       </label>

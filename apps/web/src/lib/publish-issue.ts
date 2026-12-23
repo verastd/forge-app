@@ -53,13 +53,17 @@ export function scopeBlock(spec: Pick<HouseSpec, 'scopeIn' | 'scopeOut'> | undef
   return ['```forge-scope', 'in:', ...inPaths.map((path) => `- ${path}`), 'out:', ...outPaths.map((path) => `- ${path}`), '```'].join('\n');
 }
 
+/**
+ * No reward has no label: the task source reads a missing `bounty:` label as
+ * `none` (services/bridge.py), and the repo has no `bounty:none` label to apply.
+ */
 export function issueLabels(proposalId: number, draft: Pick<DraftTask, 'size' | 'tierFloor' | 'rewardClass'>): string[] {
   return [
     'agent-ready',
     'status:open',
     `size:${draft.size}`,
     `tier-floor:${draft.tierFloor}`,
-    `bounty:${draft.rewardClass}`,
+    ...(draft.rewardClass === 'none' ? [] : [`bounty:${draft.rewardClass}`]),
     `forge-proposal:${proposalId}`,
   ];
 }

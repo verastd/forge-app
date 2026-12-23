@@ -42,6 +42,16 @@ describe('issueLabels', () => {
       'forge-proposal:1',
     ]);
   });
+
+  it('leave the bounty label out for no reward, which the task source reads as none', () => {
+    expect(issueLabels(4, { size: 'S', tierFloor: 'T0', rewardClass: 'none' })).toEqual([
+      'agent-ready',
+      'status:open',
+      'size:S',
+      'tier-floor:T0',
+      'forge-proposal:4',
+    ]);
+  });
 });
 
 describe('scopeBlock', () => {
