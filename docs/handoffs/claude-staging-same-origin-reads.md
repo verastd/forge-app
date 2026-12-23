@@ -21,6 +21,8 @@ The browser reads the flags, the Propose floor and the task board in public, str
 - `apps/web/src/app/api/[...path]/route.test.ts`: 45 vitest cases (allowlist, cursors, loop guard, no browser headers forwarded, refusal pass-through, 503/502 fail-closed, web-served flags and their fail-closed path).
 - `eslint` + `tsc --noEmit` on apps/web, full apps/web vitest (110 tests), `next build`, and a live smoke run: `next start` with `NEXT_PUBLIC_API_URL` = its own origin and `FORGE_API_URL` = a loopback `uvicorn forge_api.main:app`. `/api/flags` 200, `/api/proposals` 200, bad cursor 400, `/api/proposals/me` 404, POST 405.
 
+- Gauntlet run 51216474040 on the closed PR #86 (head 02d805c): security, hygiene, e2e and tests all passed.
+
 ## Merge notes for Codex
 
 - `apps/web/vitest.config.mts`: your branch adds `src/app/studio/**`, this adds `src/app/api/**`. Keep both.
