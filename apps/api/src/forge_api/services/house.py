@@ -1844,6 +1844,32 @@ def queue_on_pass(db: StateDB, proposal_id: int, at: datetime, now: datetime) ->
     return True
 
 
+def queue_missed(db: StateDB, now: datetime) -> int:
+    """Proposals that passed while the house was off get the first job they missed: every
+    passed proposal with no house job, no spec yet and a draft nobody has edited (an
+    admin's own draft is never overwritten, so a call for it would only cost money). Each
+    worker beat runs it first; it finds nothing to do almost always. Returns how many it
+    queued."""
+    if off_reason() is not None:
+        return 0
+    with db.transaction():
+        queued = db.execute(
+            "INSERT INTO house_jobs (proposal_id, status, attempts, next_attempt_at, "
+            "requested_at, updated_at) "
+            "SELECT m.id, 'queued', 0, ?, ?, ? FROM proposal_motions m "
+            "JOIN proposal_drafts d ON d.proposal_id = m.id "
+            "WHERE m.state = 'passed' AND d.updated_by IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM house_jobs j WHERE j.proposal_id = m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM house_specs s WHERE s.proposal_id = m.id) "
+            "ON CONFLICT (proposal_id) DO NOTHING",
+            (to_db(now), to_db(now), to_db(now)),
+        )
+    count = max(queued.rowcount, 0)
+    if count:
+        logger.info("The house queued %d proposal(s) that passed while it was off", count)
+    return count
+
+
 def request_draft(db: StateDB, proposal_id: int, requested_by: str, now: datetime) -> HouseDraft:
     """An admin asks for a new draft of a passed proposal: the house's part of
     POST /api/proposals/{id}/admin/house-draft, inside the floor's transaction (which holds
@@ -2281,7 +2307,9 @@ def _beat(
     now_fn: Callable[[], datetime],
     claimed: Callable[[_Job], None],
 ) -> Outcome | None:
-    return work(db_fn(), now_fn, claimed)
+    db = db_fn()
+    queue_missed(db, now_fn())  # what passed while the house was off, before the next job
+    return work(db, now_fn, claimed)
 
 
 async def _in_daemon_thread(

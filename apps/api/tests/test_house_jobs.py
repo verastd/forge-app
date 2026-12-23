@@ -1535,3 +1535,30 @@ def test_the_tests_start_the_app_with_no_house_worker(monkeypatch: pytest.Monkey
     with TestClient(main.app) as client:
         assert client.get("/api/health").status_code == 200
     assert sorted(seen) == ["ticker cancelled", "ticker started"]
+
+
+# --- catching up on proposals that passed while the house was off ----------------------
+
+
+def test_a_proposal_that_passed_while_the_house_was_off_gets_its_job(
+    floor: Floor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(house.KEY_ENV, raising=False)
+    proposal_id = passed(floor)
+    assert maybe_job(floor, proposal_id) is None
+    assert house.queue_missed(floor.db(), floor.clock()) == 0  # still off: nothing
+    house_on(monkeypatch, make_repo(tmp_path / "repo2"))
+    assert house.queue_missed(floor.db(), floor.clock()) == 1
+    assert job(floor, proposal_id)["status"] == "queued"
+    assert house.queue_missed(floor.db(), floor.clock()) == 0  # once only
+
+
+def test_catching_up_skips_an_admin_draft_and_a_proposal_with_a_spec(
+    floor: Floor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(house.KEY_ENV, raising=False)
+    edited = passed(floor)
+    assert floor.put_draft(edited, DRAFT).status_code == 200
+    house_on(monkeypatch, make_repo(tmp_path / "repo2"))
+    assert house.queue_missed(floor.db(), floor.clock()) == 0
+    assert maybe_job(floor, edited) is None
