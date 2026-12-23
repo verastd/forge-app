@@ -13,12 +13,22 @@ import { usableApiBase } from './api-url';
 import { repoAppSettings } from './repo-app';
 
 /**
- * Whether this server offers the test personas (FORGE_TEST_PERSONAS=1), for
- * rehearsing on staging without anyone's real account. Unset everywhere else,
- * which refuses persona sessions even if one was sealed.
+ * Whether this server offers the test personas, for rehearsing on staging
+ * without anyone's real account: FORGE_TEST_PERSONAS=1 and a tester key
+ * (`personaKey`). Unset everywhere else, which refuses persona sessions even
+ * if one was sealed.
  */
 export function testPersonas(): boolean {
-  return testPersonasOn(process.env);
+  return testPersonasOn(process.env) && personaKey() !== null;
+}
+
+/**
+ * FORGE_TEST_PERSONAS_KEY: what a tester types to sign in as a persona, so a
+ * stranger who finds a staging address can't (and can't spend the house's
+ * key on proposals). Null unless at least MIN_SECRET_LENGTH characters.
+ */
+export function personaKey(): string | null {
+  return strong(process.env.FORGE_TEST_PERSONAS_KEY);
 }
 
 /** Production picks the `__Host-` cookies and `Secure`. */

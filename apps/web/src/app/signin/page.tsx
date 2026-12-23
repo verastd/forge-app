@@ -35,6 +35,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   supabase: 'The sign-in didn’t finish. Please try again in a moment.',
   supabase_denied: 'You didn’t approve the sign-in, so nothing was shared.',
   supabase_unverified: 'That Discord account’s email isn’t verified yet. Verify it with Discord, then try again.',
+  persona_key: 'That tester key isn’t right, so nobody was signed in. Check it and try again.',
 };
 
 function first(value: string | string[] | undefined): string | undefined {
@@ -148,7 +149,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
             <p className="muted">
               This is a staging server. These made-up members can propose, second and vote so a
               rehearsal needs nobody’s real account. They can’t contribute code or be an admin,
-              and production never offers them.
+              and production never offers them. Signing in as one takes the tester key.
             </p>
             <PersonaButtons personas={TEST_PERSONAS} next={next} />
           </div>
