@@ -151,6 +151,37 @@ describe('GET', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("answers /api/flags from this server's own flags with FORGE_WEB_FLAGS=1, without calling the API", async () => {
+    vi.stubEnv('FORGE_WEB_FLAGS', '1');
+    vi.stubEnv('FORGE_API_URL', '');
+    vi.stubEnv('FORGE_FLAGS_JSON', JSON.stringify({ creator_studio: true, github_signin: true, proposals: false }));
+    const response = await get('/api/flags');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const flags = (await response.json()) as Record<string, boolean>;
+    expect(flags.github_signin).toBe(true);
+    expect(flags.proposals).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails the flags closed with FORGE_WEB_FLAGS=1 when the flag config is broken', async () => {
+    vi.stubEnv('FORGE_WEB_FLAGS', '1');
+    vi.stubEnv('FORGE_FLAGS_JSON', '{not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const response = await get('/api/flags');
+    const flags = (await response.json()) as Record<string, boolean>;
+    expect(Object.values(flags).every((on) => on === false)).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('still forwards the other reads with FORGE_WEB_FLAGS=1', async () => {
+    vi.stubEnv('FORGE_WEB_FLAGS', '1');
+    fetchMock.mockResolvedValue(Response.json({ status: 'ok', version: '0.2.0' }));
+    const response = await get('/api/health');
+    expect(response.status).toBe(200);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${PRIVATE_API}/api/health`);
+  });
+
   it('is 502 when the private API is down', async () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));
     const response = await get('/api/flags');
