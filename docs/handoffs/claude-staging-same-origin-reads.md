@@ -1,0 +1,43 @@
+# Hand-back: staging feature flags 404 (Claude, Dec 23, 2026)
+
+For the Codex Forge App session to integrate. Branch `claude/staging-same-origin-reads`, based on `main` 5b8f4ef (the release OVH staging runs).
+
+## Root cause
+
+The browser reads the flags, the Propose floor and the task board in public, straight from `${NEXT_PUBLIC_API_URL}/api/*` (`@forge/flags/react`, `lib/proposals.ts`, `lib/api.ts`). Staging's APIs are private:
+
+- **forge-staging (OVH):** the web build's `NEXT_PUBLIC_API_URL` is its own host. Next had no `/api/*` route (404 at the backend) and Traefik's allowlist routes no `/api/*`, `/propose` or `/studio` (503 at the edge). The API, `stage_api` on 127.0.0.1:8041, answers `/api/flags` 200 but only this server can reach it.
+- **Studio pilot:** `forge_api.studio_staging` registers only `/api/studio/*` (by design, and `test_studio_staging.py` asserts `/api/health` 404), so a flag read forwarded there is 404 too.
+
+`useFlags` fails closed, so every flag read as off, and the floor and board couldn't load.
+
+## Fix
+
+- `1eea321` `apps/web/src/app/api/[...path]/route.ts` and `apps/web/src/lib/public-reads.ts`: a same-origin, GET-only mirror of exactly the public reads (`flags`, `health`, `proposals[?decidedBefore=N]`, `proposals/{id}`, `proposals/{id}/comments[?before=N]`, `bridge/{tasks,rails}`, `bridge/{tasks,status,checks}/{id}`) to `FORGE_API_URL`, forwarded as nobody through `lib/bff-forward.ts`. Other paths 404, a bad cursor 400 `invalid_request`. It answers 503 `not_configured` unless `FORGE_API_URL` is set and is another origin than `NEXT_PUBLIC_API_URL` and the request, so it can't loop and flags still fail closed. Deployments with a public API (production) are unaffected: their browser never asks this origin.
+- `68f876d` `FORGE_WEB_FLAGS=1`: `/api/flags` answered from the web tier's own `loadFlags()` for the Studio pilot, whose API has no flags route. Leave it unset wherever the API serves `/api/flags`, so an API-only kill switch still reads as off.
+
+## Tests
+
+- `apps/web/src/app/api/[...path]/route.test.ts`: 45 vitest cases (allowlist, cursors, loop guard, no browser headers forwarded, refusal pass-through, 503/502 fail-closed, web-served flags and their fail-closed path).
+- `eslint` + `tsc --noEmit` on apps/web, full apps/web vitest (110 tests), `next build`, and a live smoke run: `next start` with `NEXT_PUBLIC_API_URL` = its own origin and `FORGE_API_URL` = a loopback `uvicorn forge_api.main:app`. `/api/flags` 200, `/api/proposals` 200, bad cursor 400, `/api/proposals/me` 404, POST 405.
+
+## Merge notes for Codex
+
+- `apps/web/vitest.config.mts`: your branch adds `src/app/studio/**`, this adds `src/app/api/**`. Keep both.
+- No file on `codex/studio-pilot-license` is touched.
+- For the Studio Preview: set `NEXT_PUBLIC_API_URL` to the Studio web's own origin and `FORGE_WEB_FLAGS=1` on that Vercel project, after merging this into your branch.
+
+## Staging config (OVH, applied by ovh-claude Dec 23 01:09-01:14 UTC)
+
+- forge-bridge-staging web runs release 1eea321 (built with web.env, the 11 `/creator/*` rewrites merged into its routes manifest). Rollback: restore `forge-bridge-staging-web.service` from `/root/forge-staging-backups/20261223T010905Z/`, daemon-reload, restart.
+- Traefik `forge-bridge-stage.yaml` now routes `GET /api/*`, `/propose*`, `/contribute*`, `/bff/proposals*`, `/bff/notifications*`, `/bff/bridge/*` (not `/studio`). Rollback: restore the YAML from the same backup dir.
+- `proposals` and `house_spec` true in both staging `FORGE_FLAGS_JSON`. Rollback: restore web.env and api.env, restart both units.
+- Verified from the box: `/api/flags` 200 with `proposals:true`, `/api/proposals` 200, `/propose` 200.
+
+## Remaining blockers for the rehearsal
+
+- **Admin and seconding (first blocker):** `stage_api` admits only GitHub id 321841947 (spsaustin) and `FORGE_ADMIN_IDS` is unset, so nobody is an admin on staging and nobody can second (`own_proposal`). Needs TD's call on which accounts.
+- **House PRD:** the staging API has no `ANTHROPIC_API_KEY` and `FORGE_HOUSE_WORKER=off`, so the House reports `not_configured`.
+- **Publishing:** staging's task source is live GitHub (`UPSTREAM_REPO` verastd/forge-app). `publish()` needs exactly one open, maintainer-labelled `forge-proposal:<id>` issue on the real, public repo, with scope labels matching the draft (409 `proposal_issue_required` otherwise). Prod Foreman (`forge-foreman[bot]`) handles the claim.
+- **Staging MCP** offers only `whoami` (stage_api override).
+- **Studio Preview (Vercel):** env not visible from here; set it as in the merge notes.
