@@ -41,3 +41,13 @@ The browser reads the flags, the Propose floor and the task board in public, str
 - **Publishing:** staging's task source is live GitHub (`UPSTREAM_REPO` verastd/forge-app). `publish()` needs exactly one open, maintainer-labelled `forge-proposal:<id>` issue on the real, public repo, with scope labels matching the draft (409 `proposal_issue_required` otherwise). Prod Foreman (`forge-foreman[bot]`) handles the claim.
 - **Staging MCP** offers only `whoami` (stage_api override).
 - **Vercel (read by the ClaudeDuet main session Dec 23, no changes made):** the `forge-app` project in team Vera is the production web (last production deploy main 5b8f4ef, Dec 2). Branch previews of this branch built fine (1eea321 through ebd553b). Env names on preview and production: `NEXT_PUBLIC_API_URL`, `FORGE_API_URL`, `FORGE_FLAGS_JSON`, `LIVEKIT_*`; production only: `FORGE_SESSION_SECRET`, `FORGE_API_ASSERTION_SECRET`, `FORGE_PUBLIC_ORIGIN`, `GITHUB_APP_CLIENT_ID/SECRET`. So `forge-app` previews can't sign anyone in and aren't a usable rehearsal surface. `FORGE_WEB_FLAGS` is set nowhere. The Studio Preview (`forge-meadowbrook-studio-staging.vercel.app`) is a different Vercel project, whose env has not been read yet. Set it as in the merge notes.
+
+## Rehearsal progress (Dec 23, 02:00 UTC)
+
+- Staging now admits verastd (320311834, the only admin) and spsaustin (321841947). Backup `/root/forge-staging-backups/20261223T013038Z-admin/`.
+- TD added `https://forge-staging.40-160-143-106.sslip.io/auth/callback` to the `multyverz-forge-staging-sign-in` GitHub App. It previously had only the Vercel Studio callback, so GitHub refused the staging sign-in.
+- The forge-staging Traefik router now sends every path except `/creator/*` to Next, and `/creator/*` keeps its narrow guard. Apps and account pages had been 503s from the old path allowlist. Backup `/root/forge-staging-backups/20261223T020022Z-host-rule/`.
+- **Proposal 1** passed by unanimous consent at 01:43:49Z (moved by verastd, seconded by spsaustin, 2 of 2 eligible consented, test timers on). The fallback draft task is made (S, T0) but not published.
+- Stale: `forge-bridge-staging-web.service.d/80-creator-job.conf` bind-mounts a Studio routes manifest onto the old 5b8f4ef release path. It does nothing now, because the 1eea321 release carries the creator rewrites itself. Repoint or remove it.
+- Staging lacks `GITHUB_REPO_CLIENT_ID/SECRET` and routes no `/auth/github/repo`, so the "your copy" and "Send for review" flows are off there.
+- Next, each waiting on TD: the House PRD (staging Anthropic key plus `FORGE_HOUSE_WORKER`), then the public `forge-proposal:1` issue on verastd/forge-app for publication and the Foreman claim.
