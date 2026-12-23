@@ -2358,6 +2358,26 @@ def _latest_spec(db: StateDB, proposal_id: int) -> dict[str, Any] | None:
     )
 
 
+def latest_scope(db: StateDB, proposal_id: int) -> tuple[list[str], list[str], list[str]]:
+    """The latest spec's scopeIn, scopeOut and risks (empty lists with no spec), for the
+    issue Publish files (services/issue_writer.py)."""
+    latest = _latest_spec(db, proposal_id)
+    if latest is None:
+        return [], [], []
+    try:
+        spec = json.loads(latest["spec_json"])
+    except (TypeError, ValueError):
+        return [], [], []
+    if not isinstance(spec, dict):
+        return [], [], []
+
+    def strings(key: str) -> list[str]:
+        value = spec.get(key)
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+    return strings("scopeIn"), strings("scopeOut"), strings("risks")
+
+
 def _view(db: StateDB, proposal_id: int) -> HouseDraft:
     """The house's work on one proposal: `off` with why while the house is off, otherwise
     its latest job's status (and why it failed); with the latest spec that succeeded,

@@ -108,6 +108,7 @@ from forge_api.models import (
 from forge_api.services import bridge as bridge_service
 from forge_api.services import flags as flags_service
 from forge_api.services import house as house_service
+from forge_api.services import issue_writer
 from forge_api.services.bridge import clean_text, iso
 from forge_api.services.brief import slugify
 from forge_api.services.errors import ApiError
@@ -1747,6 +1748,9 @@ class Proposals:
         if live and current and current["state"] == "passed":
             label = f"forge-proposal:{proposal_id}"
             matches = [task for task in source.list_tasks() if label in task.labels]
+            if (not matches and issue_writer.configured()
+                    and isinstance(source, bridge_service.GitHubTaskSource)):
+                matches = self._file_issue(source, proposal_id)
         with self.db.transaction():
             row = self._current(proposal_id)
             if row["state"] != "passed":
@@ -1823,6 +1827,51 @@ class Proposals:
                 proposal_id,
             )
         return self.detail(proposal_id, admin)
+
+    def _file_issue(
+        self, source: bridge_service.GitHubTaskSource, proposal_id: int
+    ) -> list[bridge_service.TaskFixture]:
+        """Publish with no issue yet, on a server that files them: FORGE files the
+        proposal's issue from the saved draft and the house's scope, outside the state
+        lock (it's a GitHub call), and Publish goes on with it as if an admin had filed it.
+        No house scope is 409 proposal_scope_required; GitHub failing is 502
+        proposal_issue_failed. Either way nothing in FORGE changes."""
+        draft = self._draft(proposal_id, None)
+        if draft is None:
+            return []
+        scope_in, scope_out, risks = house_service.latest_scope(self.db, proposal_id)
+        try:
+            issue = issue_writer.ensure_issue(
+                issue_writer.IssueDraft(
+                    proposal_id=proposal_id,
+                    title=draft.title,
+                    civilian_summary=draft.civilianSummary,
+                    acceptance_criteria=list(draft.acceptanceCriteria),
+                    size=draft.size,
+                    tier_floor=draft.tierFloor,
+                    reward_class=draft.rewardClass,
+                    scope_in=scope_in,
+                    scope_out=scope_out,
+                    risks=risks,
+                    proposal_url=task_url(proposal_id),
+                )
+            )
+        except issue_writer.NoScope:
+            raise _refuse(
+                409,
+                "proposal_scope_required",
+                "The draft has no scope yet. Press Draft it again so the house writes one, "
+                "then publish.",
+            ) from None
+        except issue_writer.IssueWriteFailed as exc:
+            logger.warning("Filing proposal %d's issue failed: %s", proposal_id, exc)
+            raise _refuse(
+                502,
+                "proposal_issue_failed",
+                "GitHub didn't take the task's issue just now. Try Publish again in a minute.",
+            ) from None
+        source.invalidate_board()
+        return source._tasks([issue])
 
     def request_house_draft(self, admin: Identity, proposal_id: int) -> HouseDraft:
         """The "Draft it again" button: ask the house model for a new draft of a passed
