@@ -1626,12 +1626,26 @@ class _Screen:
             self.noted.append(MENTION_RISK.format(item=match[0]))
 
 
+def _fit(text: str, limit: int) -> str:
+    """`text` as one plain line of at most `limit` characters. A longer one ends at the
+    last word that fits, with "…", never mid-word (the model is asked to keep to the
+    limits, but doesn't always)."""
+    cleaned = proposals_service.clean_line(text, 4 * limit)
+    if len(cleaned) <= limit:
+        return cleaned
+    cut = cleaned[: limit - 1]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:.-") + "…"
+
+
 def _texts(items: Iterable[str], limit: int, screen: _Screen, where: str) -> list[str]:
-    """Each one as one plain line of at most `limit` characters, key-shaped strings
-    removed; those that show nothing go."""
+    """Each one as one plain line of at most `limit` characters (`_fit`), key-shaped
+    strings removed; those that show nothing go."""
     kept: list[str] = []
     for item in items:
-        cleaned = proposals_service.clean_line(item, limit)
+        cleaned = _fit(item, limit)
         if proposals_service.has_visible_text(cleaned):
             kept.append(screen.redact(cleaned, f"{where} {len(kept) + 1}"))
     return kept
@@ -1669,7 +1683,7 @@ def clean_spec(
     InvalidOutput when the title shows nothing, no criterion is left, or the summary or
     the verdict's reason shows nothing."""
     screen = _Screen()
-    clean = proposals_service.clean_line
+    clean = _fit
     visible = proposals_service.has_visible_text
     title = screen.redact(clean(written.title, L["title"]), "title")
     summary = screen.redact(clean(written.civilianSummary, L["summary"]), "summary")

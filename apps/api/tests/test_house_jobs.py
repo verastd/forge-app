@@ -1562,3 +1562,13 @@ def test_catching_up_skips_an_admin_draft_and_a_proposal_with_a_spec(
     house_on(monkeypatch, make_repo(tmp_path / "repo2"))
     assert house.queue_missed(floor.db(), floor.clock()) == 0
     assert maybe_job(floor, edited) is None
+
+
+def test_house_text_over_its_limit_ends_at_a_word() -> None:
+    long = "word " * 80
+    fitted = house._fit(long, 300)
+    assert len(fitted) <= 300 and fitted.endswith("word…")
+    assert house._fit("short enough", 300) == "short enough"
+    no_spaces = "x" * 400
+    assert house._fit(no_spaces, 300) == "x" * 299 + "…"
+    assert house._fit("a" * 10 + " " + "b" * 400, 300) == "a" * 10 + " " + "b" * 288 + "…"
