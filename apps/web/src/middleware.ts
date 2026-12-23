@@ -1,7 +1,8 @@
 /**
  * Signed-out visitors to account pages, to the Apps lobby and every app
- * under it, to the connector's consent page and to the new-proposal form go
- * to /signin first, and come back afterwards. Edge runtime,
+ * under it and to the connector's consent page go to /signin first, and come
+ * back afterwards. The new-proposal form is not matched: a visitor writes the
+ * proposal first and signs in to send it (NewProposalForm keeps the draft). Edge runtime,
  * so it imports only `next/server`, `@forge/auth` and the Edge-safe
  * `lib/auth/visitor` (no `@forge/flags`, no `node:`). "Signed in" means
  * exactly what `getSession()` means, so a session the pages would refuse
@@ -29,11 +30,11 @@ import { visitorSession } from './lib/auth/visitor';
 const CONSENT_PATH = '/oauth/authorize';
 
 export const config = {
-  // Phase 2 swapped /upland for /apps/data. Phase 5 added /propose/new, the
-  // only Propose page that needs a session: the floor and every proposal's
-  // page are open to read signed out. Then the lobby went behind sign-in with
-  // its apps: `/apps/:path*` matches `/apps` too.
-  matcher: ['/me/:path*', '/apps/:path*', '/oauth/authorize', '/propose/new'],
+  // Phase 2 swapped /upland for /apps/data. Every Propose page is open signed
+  // out: the floor and each proposal to read, /propose/new to write a draft
+  // that is sent after signing in. Then the lobby went behind sign-in with its
+  // apps: `/apps/:path*` matches `/apps` too.
+  matcher: ['/me/:path*', '/apps/:path*', '/oauth/authorize'],
 };
 
 export async function middleware(request: NextRequest): Promise<NextResponse> {

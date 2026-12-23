@@ -220,3 +220,18 @@
     transform: none;
   }
 }
+
+/* "Suggest a change to <app>": under its tile, to the new-proposal form with the app named. */
+.suggest {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.suggest:hover,
+.suggest:focus-visible {
+  color: var(--text);
+}

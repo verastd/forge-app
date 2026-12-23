@@ -130,13 +130,40 @@ test.describe('read-only signed out', () => {
     await expect(page.getByRole('link', { name: 'Sign in to practise' })).toHaveAttribute('href', '/signin?next=%2Fpropose%2F2');
   });
 
-  test('/propose/new sends a signed-out visitor to sign in first, and back afterwards', async ({ page }) => {
+  test('/propose/new lets a signed-out visitor write first, and keeps it through sign-in', async ({ page }) => {
     await goOffline(page);
     await page.goto('/propose/new');
+    await expect(page).toHaveURL(/\/propose\/new$/);
+    await expect(page.getByRole('heading', { name: 'Bring a proposal', level: 1 })).toBeVisible();
+    await page.getByLabel('Title').fill('A best-run board for Signal Run');
+    await page.getByLabel('Your pitch').fill('Show my top three runs on the property.');
+    await page.reload();
+    // A reload loses nothing.
+    await expect(page.getByLabel('Title')).toHaveValue('A best-run board for Signal Run');
+    await page.getByRole('button', { name: 'Sign in to put it on the floor' }).click();
     await expect(page).toHaveURL(/\/signin\?next=%2Fpropose%2Fnew$/);
     await demoSignIn(page);
     await expect(page).toHaveURL(/\/propose\/new$/);
     await expect(page.getByRole('heading', { name: 'Bring a proposal', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Title')).toHaveValue('A best-run board for Signal Run');
+    await expect(page.getByLabel('Your pitch')).toHaveValue('Show my top three runs on the property.');
+  });
+
+  test('/propose/new?about= starts a suggestion about something that exists, and a kept draft wins', async ({ page }) => {
+    await goOffline(page);
+    await page.goto('/propose/new?about=Data');
+    await expect(page.getByLabel('Title')).toHaveValue('Suggestion for Data');
+    await page.getByLabel('Title').fill('My own title');
+    await page.goto('/propose/new?about=Data');
+    await expect(page.getByLabel('Title')).toHaveValue('My own title');
+  });
+
+  test('a signed-out send with nothing written asks for it and stays on the page', async ({ page }) => {
+    await goOffline(page);
+    await page.goto('/propose/new');
+    await page.getByRole('button', { name: 'Sign in to put it on the floor' }).click();
+    await expect(page).toHaveURL(/\/propose\/new$/);
+    await expect(page.getByLabel('Title')).toBeFocused();
   });
 
   test('a proposal that isn’t there says so, and so does a malformed id', async ({ page }) => {

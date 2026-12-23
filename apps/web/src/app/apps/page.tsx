@@ -62,6 +62,9 @@ export default function AppsPage() {
                       Open →
                     </span>
                   </Link>
+                  <Link href={`/propose/new?about=${encodeURIComponent(app.title)}`} className={styles.suggest}>
+                    Suggest a change to {app.title}
+                  </Link>
                 </li>
               ))}
               <li>

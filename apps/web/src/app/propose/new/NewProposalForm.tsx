@@ -5,7 +5,9 @@
  * in plain English, each with a character count; sending it opens the new
  * proposal's page.
  *
- * Signed out, the middleware sends the visitor to /signin first. The practice
+ * Signed out, the visitor can write the proposal first: what they type is kept
+ * on this device (`lib/proposal-draft`) through the sign-in, a reload or a
+ * sign-in they cancel, and the form comes back filled. The practice
  * account gets the form, to try it, and is refused when it sends (a proposal
  * needs a GitHub member behind it), as the BFF refuses it on the build we
  * deploy. A member who already has a proposal on the floor is pointed at it
@@ -20,7 +22,7 @@
  */
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { pitchLimit } from '@forge/shared';
@@ -29,6 +31,7 @@ import type { ProposalMe } from '@forge/shared';
 import { useSession } from '../../../components/SessionProvider';
 import { useToast } from '../../../components/Toast';
 import { isDemoMode } from '../../../lib/mode';
+import { aboutTitle, browserStorage, clearDraft, readDraft, writeDraft } from '../../../lib/proposal-draft';
 import { createProposal, failureOf, loadMe, mayHaveHappened } from '../../../lib/proposals';
 import { checkProposal, describeProposalError, pitchUncheckedNote, signInHref } from '../../../lib/proposals-format';
 import { ProposalFields } from '../fields';
@@ -47,6 +50,7 @@ export function NewProposalForm() {
   const flag = useProposalsFlag();
   const { session } = useSession();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const toast = useToast();
   const practiceUser = session !== null && (isDemoMode() || session.demo);
   const identified = session !== null && !practiceUser;
@@ -68,12 +72,38 @@ export function NewProposalForm() {
    * the button waits for the page (it needs JavaScript to send anyway).
    */
   const [alive, setAlive] = useState(false);
+  /** The kept draft (or the `?about=` subject) has been put back: from then on, what is typed is kept. */
+  const [restored, setRestored] = useState(false);
+  /** Signed out and on the way to /signin, with the draft kept. */
+  const [leaving, setLeaving] = useState(false);
   /** A refusal takes focus once it is on screen, so it is heard and the form is next. */
   const focusProblem = useRef(false);
 
   useEffect(() => {
     setAlive(true);
   }, []);
+
+  // Put back what was typed before a sign-in or a reload; otherwise start a
+  // suggestion's title from what it is about. Once, on the first render in the browser.
+  const about = searchParams.get('about');
+  useEffect(() => {
+    if (restored) return;
+    const kept = readDraft(browserStorage());
+    if (kept !== null) {
+      setTitle(kept.title);
+      setPitch(kept.pitch);
+    } else {
+      const fromAbout = aboutTitle(about);
+      if (fromAbout !== null) setTitle(fromAbout);
+    }
+    setRestored(true);
+  }, [about, restored]);
+
+  // Keep what is typed on this device, so a sign-in or a reload loses nothing.
+  useEffect(() => {
+    if (!restored) return;
+    writeDraft(browserStorage(), { title, pitch });
+  }, [pitch, restored, title]);
 
   useEffect(() => {
     if (problem === null || !focusProblem.current) return;
@@ -146,6 +176,7 @@ export function NewProposalForm() {
       setSending(true);
       void createProposal(checked.value)
         .then((id) => {
+          clearDraft(browserStorage());
           toast.push('Your proposal is on the floor. It needs another member to second it.', 'ok');
           router.push(`/propose/${id}`);
         })
@@ -196,16 +227,76 @@ export function NewProposalForm() {
     </div>
   );
 
+  /**
+   * Signed out: check what was written, keep it, and go to sign in. It comes
+   * back here afterwards and the form is filled again from the kept draft.
+   */
+  const signInToSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (leaving) return;
+    const checked = checkProposal({ title, pitch }, pitchMax);
+    if (!checked.ok) {
+      setErrors(checked.errors);
+      document.getElementById(checked.errors.title === undefined ? 'proposal-pitch' : 'proposal-title')?.focus();
+      return;
+    }
+    setErrors({});
+    writeDraft(browserStorage(), { title, pitch });
+    setLeaving(true);
+    window.location.assign(signInHref('/propose/new'));
+  };
+
   if (session === null) {
-    // The middleware sends signed-out visitors to /signin before they get here.
+    if (flag.loading) {
+      return (
+        <main className="page stack-lg">
+          {heading}
+          <Loading text="Getting the form ready…" />
+        </main>
+      );
+    }
+    if (!flag.on) {
+      return (
+        <main className="page stack-lg">
+          {heading}
+          <SwitchedOff />
+        </main>
+      );
+    }
     return (
       <main className="page stack-lg">
         {heading}
-        <p>
-          <Link href={signInHref('/propose/new')} className="btn btn-primary">
-            Sign in to bring a proposal
-          </Link>
-        </p>
+        <form className={`card ${styles.form}`} onSubmit={signInToSubmit} noValidate aria-describedby="proposal-keep">
+          <ProposalFields
+            idPrefix="proposal"
+            title={title}
+            pitch={pitch}
+            onTitle={setTitle}
+            onPitch={setPitch}
+            errors={errors}
+            pitchMax={pitchMax}
+            readOnly={leaving}
+          />
+          <p id="proposal-keep" className="faint">
+            Write it now and sign in to put it on the floor. What you write stays on this device until then, even
+            if you close the page. Everything on the floor is public, your name included.
+          </p>
+          <div className="row">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={!alive}
+              aria-disabled={leaving || undefined}
+              aria-busy={leaving || undefined}
+            >
+              {leaving && <span className="spinner" aria-hidden="true" />}
+              {leaving ? 'Taking you to sign in…' : 'Sign in to put it on the floor'}
+            </button>
+            <Link href="/propose" className="btn btn-ghost">
+              Cancel
+            </Link>
+          </div>
+        </form>
       </main>
     );
   }
