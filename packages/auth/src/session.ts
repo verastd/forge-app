@@ -14,6 +14,7 @@ import { SESSION_TTL_SECONDS } from './cookies.js';
 import { AuthError } from './errors.js';
 import { isAvatarUrl, isDisplayName, isGitHubLogin, isGitHubUserId } from './github.js';
 import { isGoogleLogin, isGoogleSub } from './google.js';
+import { isPersonaLogin, isPersonaPair, isPersonaSub } from './persona.js';
 import { isDiscordLogin, isDiscordSub } from './supabase.js';
 
 /** The shortest secret this package seals, opens or signs with. */
@@ -181,6 +182,7 @@ function readIdentity(value: unknown): SessionInput | null {
       (isGitHubUserId(sub) && isGitHubLogin(login)) ||
       (!demo && isGoogleSub(sub) && isGoogleLogin(login)) ||
       (!demo && isDiscordSub(sub) && isDiscordLogin(login)) ||
+      (!demo && isPersonaSub(sub) && isPersonaLogin(login) && isPersonaPair(sub, login)) ||
       (demo && sub === 'demo' && isGitHubLogin(login))
     ) ||
     !isDisplayName(name) ||
@@ -214,7 +216,7 @@ function readSession(payload: Record<string, unknown>, now: number): SessionClai
 export async function sealSession(claims: SessionInput, secret: string, options?: TimeOptions): Promise<string> {
   const identity = readIdentity(claims);
   if (identity === null) {
-    throw new AuthError('invalid_claims', 'a session holds a valid GitHub, Google or Discord identity, or the practice account');
+    throw new AuthError('invalid_claims', 'a session holds a valid GitHub, Google, Discord or test-persona identity, or the practice account');
   }
   return sealToken({ v: 1, ...identity }, secret, SESSION_INFO, SESSION_TTL_SECONDS, options);
 }

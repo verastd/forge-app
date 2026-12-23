@@ -10,7 +10,7 @@ import type { SessionClaims, SessionInput } from '@forge/auth';
 import { loadFlags } from '@forge/flags';
 import { cookies } from 'next/headers';
 
-import { githubAppConfig, githubRepoConfig, googleConfig, isProduction, sessionKeys, supabaseConfig } from './auth/config';
+import { githubAppConfig, githubRepoConfig, googleConfig, isProduction, sessionKeys, supabaseConfig, testPersonas } from './auth/config';
 import type { GitHubAppConfig, SupabaseSignInConfig } from './auth/config';
 import { visitorSession } from './auth/visitor';
 import { isDemoMode } from './mode';
@@ -103,7 +103,7 @@ export async function repoApp(): Promise<GitHubAppConfig | null> {
  */
 export async function setSessionCookie(claims: SessionInput): Promise<void> {
   const keys = sessionKeys();
-  if (keys === null || !sessionAllowed(claims, keys, { demoBuild: isDemoMode() })) {
+  if (keys === null || !sessionAllowed(claims, keys, { demoBuild: isDemoMode(), personas: testPersonas() })) {
     throw new AuthError('not_configured', 'no session secret this server may seal that session with');
   }
   const token = await sealSession(claims, keys.seal);

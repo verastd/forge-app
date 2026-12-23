@@ -10,6 +10,7 @@
  * - Set but shorter than 32 characters: no keys at all, never the fallback.
  * - A practice session counts only in a build that offers practice sign-in.
  */
+import { isPersonaSub } from './persona.js';
 import { isStrongSecret, openSession } from './session.js';
 import type { SessionClaims, SessionInput, TimeOptions } from './session.js';
 
@@ -70,19 +71,25 @@ export function resolveSessionKeys({ secret, previous, development }: SessionKey
 export interface AcceptOptions extends TimeOptions {
   /** Whether this build offers practice sign-in (the web's `isDemoMode()`). */
   demoBuild: boolean;
+  /** Whether this server switches test personas on (FORGE_TEST_PERSONAS=1). Off unless set. */
+  personas?: boolean;
 }
 
 /**
  * Whether a server with `keys` may seal a session of this kind, or count one
  * as signed in: the practice account only in a build that offers practice
- * sign-in, and a real identity only under keys that are not public.
+ * sign-in, a test persona only where personas are on, and a real identity
+ * only under keys that are not public.
  */
 export function sessionAllowed(
-  session: Pick<SessionInput, 'demo'>,
+  session: Pick<SessionInput, 'demo'> & Partial<Pick<SessionInput, 'sub'>>,
   keys: SessionKeys,
-  { demoBuild }: Pick<AcceptOptions, 'demoBuild'>,
+  { demoBuild, personas = false }: Pick<AcceptOptions, 'demoBuild' | 'personas'>,
 ): boolean {
-  return session.demo ? demoBuild : !keys.practiceOnly;
+  if (session.demo) return demoBuild;
+  // A test persona only where the server switched them on, and never under public keys.
+  if (isPersonaSub(session.sub)) return personas && !keys.practiceOnly;
+  return !keys.practiceOnly;
 }
 
 /**

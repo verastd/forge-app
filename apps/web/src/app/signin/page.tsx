@@ -6,11 +6,13 @@
  * Every availability state renders something honest. There is never a button
  * that leads nowhere: with sign-in switched off there is no button at all.
  */
-import { safeNext } from '@forge/auth';
+import { safeNext, TEST_PERSONAS } from '@forge/auth';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 
+import { testPersonas } from '../../lib/auth/config';
 import { getPublicSession, googleSignIn, signInAvailability, supabaseSignIn } from '../../lib/session';
+import { PersonaButtons } from './PersonaButtons';
 import { SignInLink } from './SignInLink';
 import styles from './signin.module.css';
 
@@ -57,6 +59,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
   // Each way in on its own: Google can be offered without the GitHub App, and the other way round.
   const github = shared || availability === 'github';
   const discord = shared;
+  const personas = availability !== 'demo' && testPersonas();
   const google = availability !== 'demo' && (await googleSignIn()) !== null;
   const googleHref = `/auth/google?${new URLSearchParams({ next }).toString()}`;
 
@@ -136,6 +139,18 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
                 Sign-in isn’t switched on yet. Everything that doesn’t need an account still works.
               </p>
             )}
+          </div>
+        )}
+
+        {personas && (
+          <div className="card stack">
+            <h2 className="section-title">Test personas</h2>
+            <p className="muted">
+              This is a staging server. These made-up members can propose, second and vote so a
+              rehearsal needs nobody’s real account. They can’t contribute code or be an admin,
+              and production never offers them.
+            </p>
+            <PersonaButtons personas={TEST_PERSONAS} next={next} />
           </div>
         )}
       </div>

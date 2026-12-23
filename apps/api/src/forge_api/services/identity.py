@@ -51,6 +51,11 @@ _GOOGLE_LOGIN = re.compile(r"g\.[a-z0-9](?:[a-z0-9-]{0,36})")
 # id or login either.
 _DISCORD_SUB = re.compile(r"discord:[0-9]{1,25}")
 _DISCORD_LOGIN = re.compile(r"d\.[a-z0-9](?:[a-z0-9-]{0,36})")
+# A test persona (@forge/auth's persona.ts), on a staging server that switches them on
+# (FORGE_TEST_PERSONAS=1): made-up members for rehearsals, never a real account.
+TEST_PERSONAS_ENV = "FORGE_TEST_PERSONAS"
+TEST_PERSONAS = ("ada", "ben", "cleo", "dev")
+_PERSONA_SUB = re.compile(r"persona:(ada|ben|cleo|dev)")
 # Case-insensitive scheme, exactly one space, then the token (RFC 6750 §2.1).
 _BEARER = re.compile(r"bearer (\S+)", re.IGNORECASE | re.ASCII)
 
@@ -86,6 +91,8 @@ def member_id(sub: str) -> str:
     `dc:<id>` for `discord:<id>`."""
     if _fullmatch(sub, _SUB):
         return f"gh:{sub}"
+    if sub.startswith("persona:"):
+        return f"ts:{sub.removeprefix('persona:')}"
     if sub.startswith("discord:"):
         return f"dc:{sub.removeprefix('discord:')}"
     return f"go:{sub.removeprefix('google:')}"
@@ -98,7 +105,21 @@ def _valid_pair(sub: object, login: object) -> bool:
         (_fullmatch(sub, _SUB) and _fullmatch(login, _LOGIN))
         or (_fullmatch(sub, _GOOGLE_SUB) and _fullmatch(login, _GOOGLE_LOGIN))
         or (_fullmatch(sub, _DISCORD_SUB) and _fullmatch(login, _DISCORD_LOGIN))
+        or _persona_pair(sub, login)
     )
+
+
+def personas_on(env: Mapping[str, str] | None = None) -> bool:
+    """Whether this server takes test personas: FORGE_TEST_PERSONAS exactly `1`."""
+    return (env if env is not None else os.environ).get(TEST_PERSONAS_ENV) == "1"
+
+
+def _persona_pair(sub: object, login: object) -> bool:
+    """A test persona's sub with its own `t.` handle, only where personas are on."""
+    if not (personas_on() and isinstance(sub, str) and isinstance(login, str)):
+        return False
+    match = _PERSONA_SUB.fullmatch(sub)
+    return match is not None and login == f"t.{match.group(1)}"
 
 
 def verify_assertion(token: str, *, secret: str, now: int | None = None) -> Identity:
@@ -132,7 +153,7 @@ def verify_assertion(token: str, *, secret: str, now: int | None = None) -> Iden
     _check_lifetime(claims, int(time.time()) if now is None else now)
     sub, login = claims["sub"], claims.get("login")
     if not (isinstance(login, str) and _valid_pair(sub, login)):
-        raise InvalidAssertion("sub and login are not a GitHub or a Google identity")
+        raise InvalidAssertion("sub and login are not an identity this server takes")
     return Identity(sub=sub, login=login)
 
 

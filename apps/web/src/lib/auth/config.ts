@@ -6,11 +6,20 @@
  * nothing but `@forge/auth` and the dependency-free `./api-url` and
  * `./repo-app` (no `@forge/flags`, no `node:` built-ins).
  */
-import { MIN_SECRET_LENGTH, resolveSessionKeys, supabaseBaseUrl } from '@forge/auth';
+import { MIN_SECRET_LENGTH, resolveSessionKeys, supabaseBaseUrl, testPersonasOn } from '@forge/auth';
 import type { SessionKeys } from '@forge/auth';
 
 import { usableApiBase } from './api-url';
 import { repoAppSettings } from './repo-app';
+
+/**
+ * Whether this server offers the test personas (FORGE_TEST_PERSONAS=1), for
+ * rehearsing on staging without anyone's real account. Unset everywhere else,
+ * which refuses persona sessions even if one was sealed.
+ */
+export function testPersonas(): boolean {
+  return testPersonasOn(process.env);
+}
 
 /** Production picks the `__Host-` cookies and `Secure`. */
 export function isProduction(): boolean {

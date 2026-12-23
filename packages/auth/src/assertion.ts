@@ -10,6 +10,7 @@ import { SignJWT } from 'jose';
 import { AuthError } from './errors.js';
 import { isGitHubLogin, isGitHubUserId } from './github.js';
 import { isGoogleLogin, isGoogleSub } from './google.js';
+import { isPersonaPair } from './persona.js';
 import { isDiscordLogin, isDiscordSub } from './supabase.js';
 import { isStrongSecret, MIN_SECRET_LENGTH, nowSeconds } from './session.js';
 import type { TimeOptions } from './session.js';
@@ -59,7 +60,8 @@ export async function mintApiAssertion(
   if (
     !(isGitHubUserId(sub) && isGitHubLogin(login)) &&
     !(isGoogleSub(sub) && isGoogleLogin(login)) &&
-    !(isDiscordSub(sub) && isDiscordLogin(login))
+    !(isDiscordSub(sub) && isDiscordLogin(login)) &&
+    !isPersonaPair(sub, login)
   ) {
     throw new AuthError('invalid_identity', 'only a GitHub, Google or Discord identity can call the API');
   }

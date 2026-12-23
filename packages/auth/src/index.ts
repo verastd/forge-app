@@ -37,6 +37,17 @@ export {
 export type { SupabaseAuthorizeUrlParams, SupabaseConfig, SupabaseExchangeParams, SupabaseMember, SupabaseProvider } from './supabase.js';
 export { acceptSession, DEV_SESSION_SECRET, resolveSessionKeys, sessionAllowed } from './keys.js';
 export type { AcceptOptions, NoSessionKeys, SessionKeyEnv, SessionKeys } from './keys.js';
+export {
+  isPersonaLogin,
+  isPersonaPair,
+  isPersonaSub,
+  isTestPersona,
+  personaIdentity,
+  TEST_PERSONAS,
+  TEST_PERSONAS_ENV,
+  testPersonasOn,
+} from './persona.js';
+export type { TestPersona } from './persona.js';
 export { createPkcePair, pkceChallenge } from './pkce.js';
 export type { PkcePair } from './pkce.js';
 export { randomToken } from './random.js';
