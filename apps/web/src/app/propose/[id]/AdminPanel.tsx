@@ -46,6 +46,7 @@ import type { DraftField, DraftForm, ProposalAction } from '../../../lib/proposa
 import { CountedField } from '../fields';
 import styles from '../propose.module.css';
 import { HOUSE_STATUS_ID, HOUSE_USE_ID, HouseDraftBlock } from './HouseDraft';
+import { IssuePrep } from './IssuePrep';
 import type { HouseForm, HouseMode } from './HouseDraft';
 import { Busy, OutcomeLine, useFocusNext } from './problem';
 import type { Outcome } from './problem';
@@ -193,11 +194,8 @@ export function AdminPanel({
           </div>
         ))}
 
-      {drafting && !isDemoMode() && (
-        <p className="muted">
-          To publish, label the scoped issue in verastd/forge-app <code>forge-proposal:{proposal.id}</code>
-          {' '}and match its size, tier floor and bounty to the draft below.
-        </p>
+      {drafting && !isDemoMode() && draft !== undefined && (
+        <IssuePrep proposalId={proposal.id} draft={draft} spec={house?.spec} />
       )}
       {drafting &&
         (draft === undefined ? (
