@@ -1017,14 +1017,34 @@ def validate_authorization(
     )
     if resource is None:
         raise fail("invalid_target", f"resource must be {config.resource}.")
-    default_scope = " ".join(client.scopes) if config.job_id else SCOPE
-    words = scope_words(default_scope if params.scope is None else params.scope)
-    if not words.issubset(client.scopes) or not words.issubset(resource_scopes(config)):
-        raise fail(
-            "invalid_scope", "Connect with a registered client and an available FORGE scope."
-        )
+    requested = None if params.scope is None else scope_words(params.scope)
+    if not _creator_authorization(config, client, requested):
+        # A task connector (Claude, Codex, Cursor) asks for whatever its client defaults
+        # to: nothing, OIDC words, offline_access. As before Studio, unknown words are
+        # dropped and the grant is forge.tasks.
+        words = frozenset({SCOPE})
+    else:
+        default_scope = " ".join(client.scopes) if config.job_id else SCOPE
+        words = scope_words(default_scope) if requested is None else requested
+        if not words.issubset(client.scopes) or not words.issubset(resource_scopes(config)):
+            raise fail(
+                "invalid_scope", "Connect with a registered client and an available FORGE scope."
+            )
     return AuthorizationRequest(
         client, redirect_uri, params.codeChallenge, resource, state, canonical_scope(words)
+    )
+
+
+def _creator_authorization(
+    config: ConnectorConfig, client: Client, requested: frozenset[str] | None
+) -> bool:
+    """Whether Studio's strict scope rules apply: a creator job's issuer, a client
+    registered with a creator scope, or a request that names one."""
+    creator = frozenset(CREATOR_SCOPES)
+    return bool(
+        config.job_id
+        or creator.intersection(client.scopes)
+        or (requested is not None and creator.intersection(requested))
     )
 
 
@@ -1315,8 +1335,15 @@ def _grant_for(db: StateDB, client: Client, code: Mapping[str, Any], now: int) -
 
 
 def _check_granted_scope(stored: str, params: Mapping[str, Sequence[str]]) -> None:
+    """A creator grant's code or refresh must ask for exactly what was granted, if it asks
+    at all, and no request may name a creator scope it wasn't granted. Otherwise a task
+    grant ignores the request's scope, as task connectors always could."""
     granted = scope_words(stored)
     requested = _param(params, "scope")
+    if not granted.intersection(CREATOR_SCOPES) and not (
+        requested is not None and scope_words(requested).intersection(CREATOR_SCOPES)
+    ):
+        return
     if not granted.issubset(supported_scopes()) or (
         requested is not None and scope_words(requested) != granted
     ):
