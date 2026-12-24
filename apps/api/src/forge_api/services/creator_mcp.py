@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError
 
-from forge_api.services import studio
+from forge_api.services import studio, studio_multiplayer
 from forge_api.services.errors import ApiError
 from forge_api.services.mcp_server import McpRegistry
 from forge_api.services.mcp_types import ToolContext, ToolDef, ToolError, ToolOutput
@@ -98,7 +98,9 @@ def _jobs(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
                 job_id,
                 "context",
                 lambda data: {
-                    "propertyName": "84 Meadowbrook Dr",
+                    "propertyName": studio.property_name(
+                        studio.binding_for(ctx.db, ctx.identity.member_id)
+                    ),
                     "jobIds": [data["job"]["jobId"]],
                     "projects": [studio.project_info(job_id, data.get("projectType", "greeting"))],
                 },
@@ -290,21 +292,24 @@ def _status(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
         if ctx.job_id and status["current"] and status["state"] == "preview_requested":
             try:
                 placement = studio.release_state(
-                    ctx.db, ctx.identity.member_id, request.jobId,
+                    ctx.db,
+                    ctx.identity.member_id,
+                    request.jobId,
                     expected_submission=status["submissionId"],
                 )
                 status["placement"] = {
-                    "state": placement["state"], "propertyRevision": placement["revision"]
+                    "state": placement["state"],
+                    "propertyRevision": placement["revision"],
                 }
             except ApiError as exc:
                 if exc.status_code != 503 or exc.payload.get("error") not in {
-                    "integration_unavailable", "release_status_unavailable"
+                    "integration_unavailable",
+                    "release_status_unavailable",
                 }:
                     raise
                 status["placement"] = {"state": "unavailable"}
-            if (
-                status.get("validation", {}).get("status") == "passed"
-                and status.get("signedReceipt")
+            if status.get("validation", {}).get("status") == "passed" and status.get(
+                "signedReceipt"
             ):
                 status["privateUpdate"] = {
                     "tool": "creator_start_private_update",
@@ -472,6 +477,46 @@ START_PRIVATE_UPDATE = ToolDef(
 )
 
 
+def _simulate(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
+    return _query(
+        lambda: studio_multiplayer.simulate(
+            ctx.db, ctx.identity.member_id, studio_multiplayer.Simulation.model_validate(args)
+        )
+    )
+
+
+def _replay(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
+    return _query(
+        lambda: studio_multiplayer.simulate(
+            ctx.db, ctx.identity.member_id, studio_multiplayer.Replay.model_validate(args)
+        )
+    )
+
+
+MULTIPLAYER_TOOLS = (
+    ToolDef(
+        "creator_simulate_multiplayer",
+        "Simulate a private match",
+        "Replay this exact multiplayer draft twice with 2 to 8 seats. Supply a token seed "
+        "and optional seat, seq and intent steps. Checks CPU, state, token and hidden-view limits.",
+        studio_multiplayer.Simulation.model_json_schema(),
+        {"type": "object"},
+        _READ_HINTS,
+        _simulate,
+    ),
+    ToolDef(
+        "creator_inspect_replay",
+        "Inspect a multiplayer replay",
+        "Repeat the same draft, seats, seed and steps. Read state diffs and per-seat views "
+        "from zero-based offset, up to eight transitions, with the first failed step.",
+        studio_multiplayer.Replay.model_json_schema(),
+        {"type": "object"},
+        _READ_HINTS,
+        _replay,
+    ),
+)
+
+
 def scoped_registry(
     scopes: frozenset[str], tasks: McpRegistry, *, job_scoped: bool = False
 ) -> McpRegistry:
@@ -483,6 +528,12 @@ def scoped_registry(
         instructions.append(_INSTRUCTIONS)
     if CREATOR_SUBMIT in scopes:
         tools += SUBMISSION_TOOLS
+        if studio_multiplayer.enabled():
+            tools += MULTIPLAYER_TOOLS
+            instructions.append(
+                "For mp- projects run creator_simulate_multiplayer before sealing. "
+                "Inspect failures with creator_inspect_replay using the same inputs."
+            )
         instructions.append(_SUBMIT_INSTRUCTIONS)
         if job_scoped:
             tools += (START_PRIVATE_UPDATE,)

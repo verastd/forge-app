@@ -227,7 +227,9 @@ def decision(data: Doc, operation: str, expected: Doc | None = None) -> float:
 
 def redeem(code: str) -> Doc:
     data = call("/api/forge/studio/redeem", {"code": code})
-    if data.get("blklot") != LOT:
+    if not isinstance(data.get("blklot"), str) or not re.fullmatch(
+        r"[A-Z0-9_-]{3,20}", data["blklot"]
+    ):
         raise fail(403, "property_outside_pilot")
     decision(data, "context")
     return data
@@ -243,6 +245,8 @@ def recheck(binding: Doc, operation: str) -> float:
             "operation": operation,
         },
     )
+    if "blklot" in data and "blklot" in binding and data["blklot"] != binding["blklot"]:
+        raise fail(403, "entitlement_revoked")
     return decision(data, operation, binding)
 
 
@@ -311,7 +315,7 @@ def release_state(binding: Doc, data: Doc) -> Doc:
         },
     )
     state, revision, receipt = answer.get("state"), answer.get("revision"), answer.get("receiptId")
-    parcel = origin("FORGE_STUDIO_HOST_ORIGIN") + "/?forgeParcel=" + LOT
+    parcel = origin("FORGE_STUDIO_HOST_ORIGIN") + "/?forgeParcel=" + binding.get("blklot", LOT)
     if (
         state not in ("unplayed", "played", "approved", "active", "superseded")
         or any(answer.get(k) != v for k, v in expected.items())

@@ -60,8 +60,26 @@ class ProjectType(NamedTuple):
     assign_product: bool = False
 
 
+MP_PROFILES = {
+    "mp-turn-table-v1": (8, [0, 1], "Turn-based table"),
+    "mp-realtime-arena-v1": (16, [10, 20], "Real-time arena"),
+    "mp-social-stage-v1": (32, [0, 1, 5], "Social stage"),
+}
+
 # Promote a type only after its package, validator and host preview work together.
 PROJECT_TYPES = {
+    **{
+        name: ProjectType(
+            label,
+            "FORGE_STUDIO_MULTIPLAYER_CATALOG",
+            "FORGE_STUDIO_MULTIPLAYER_CATALOG",
+            "installed-browser-game",
+            "multiplayerBuild",
+            name,
+            assign_product=True,
+        )
+        for name, (_, _, label) in MP_PROFILES.items()
+    },
     "greeting": ProjectType(
         "Parcel greeting",
         "FORGE_STUDIO_STARTER",
@@ -343,7 +361,11 @@ def start_job(
                 "extensions": sorted(set(starter.extensions)),
                 "requiredPaths": sorted(set(starter.requiredPaths)),
             },
-            "capabilities": [],
+            "capabilities": (
+                ["multiplayer.room.match", "multiplayer.persistence.scores"]
+                if starter.validationProfile.id in MP_PROFILES
+                else []
+            ),
             "limits": {
                 "maxFileBytes": 49152,
                 "maxFiles": 50,

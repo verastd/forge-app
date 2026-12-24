@@ -51,6 +51,8 @@ def verify(data: Doc, envelope: Doc) -> Doc:
         Ed25519PublicKey.from_public_bytes(env_key("FORGE_VALIDATOR_PUBLIC_KEY")).verify(
             sig, canonical(body)
         )
+        profile = PROJECT_TYPES[data.get("projectType", "greeting")]
+        multiplayer = profile.build_check == "multiplayerBuild"
         expected = {
             **{k: s[k] for k in ("tenantId", "projectId", "jobId", "manifestDigest")},
             **{
@@ -75,6 +77,15 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             "pins": {k: m[k] for k in PINS},
             "profileImplementationDigest": r["validationProfileDigest"],
         }
+        if multiplayer and body.get("status") == "passed":
+            import json
+
+            settings = json.loads(data["source"]["src/match.json"])
+            expected["capabilities"] = ["multiplayer.room.match"]
+            if settings.get("persistScores") is True:
+                expected["capabilities"].append("multiplayer.persistence.scores")
+            if not set(expected["capabilities"]).issubset(m["capabilities"]):
+                raise ValueError
         if (
             any(body[k] != v for k, v in expected.items())
             or doc_hash(body) != envelope["resultDigest"]
@@ -82,7 +93,6 @@ def verify(data: Doc, envelope: Doc) -> Doc:
         ):
             raise ValueError
         checks = body["checks"]
-        profile = PROJECT_TYPES[data.get("projectType", "greeting")]
         game = profile.build_check == "gameBuild"
         plugin_id = profile.plugin_id
         assigned = m.get("marketplaceProductId")
@@ -96,6 +106,12 @@ def verify(data: Doc, envelope: Doc) -> Doc:
                 raise ValueError
             plugin_id = assigned
         elif assigned is not None or "marketplaceProductId" in body:
+            raise ValueError
+        if multiplayer and (
+            body["dependencyLockDigest"] != data["multiplayerLock"]
+            or checks.get("multiplayerBuild") != body["status"]
+            or checks.get("hostPreview") != "pending"
+        ):
             raise ValueError
         if game:
             consumer = GameConsumer.model_validate(data["gameConsumer"])
@@ -121,6 +137,22 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             }
         c = body["candidate"]
         files = c["inventory"]["files"]
+        if multiplayer:
+            if (
+                c["multiplayerProfile"] != data["projectType"]
+                or c["version"] != settings["version"]
+                or any(checks.get(f"G-MP-{n:02}") != "passed" for n in range(1, 6))
+                or checks.get("G-MP-06") != "pending"
+                or len(files) != 2
+                or files[1]["path"] != "rules.bundle.mjs"
+                or files[1]["digest"] != c["rulesArtifactDigest"]
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", c["rulesArtifactDigest"])
+                or type(files[1]["bytes"]) is not int
+                or not 0 < files[1]["bytes"] == c["rulesByteLength"] <= 524288
+                or type(files[0]["bytes"]) is not int
+                or not 0 < files[0]["bytes"] <= 32768
+            ):
+                raise ValueError
         if game:
             policy = data["authorReferences"]["hostPolicy"]
             if (
@@ -140,7 +172,7 @@ def verify(data: Doc, envelope: Doc) -> Doc:
             or c["pluginId"] != (plugin_id or os.environ["FORGE_STUDIO_PLUGIN_ID"])
             or c["entry"] != "index.html"
             or c["mediaType"] != "text/html; charset=utf-8"
-            or len(files) != 1
+            or len(files) != (2 if multiplayer else 1)
             or files[0]["path"] != c["entry"]
             or files[0]["digest"] != c["artifactDigest"]
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", c["artifactDigest"])

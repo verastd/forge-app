@@ -23,7 +23,7 @@ type Status = {
 type Pin = { id: string; revisionId: string; digest: string };
 type ProjectType = { id: string; label: string; pins: { template: Pin; validationProfile: Pin } };
 type Parcel = {
-  propertyName: string; jobIds: string[];
+  propertyName: string; blklot?: string; jobIds: string[];
   projects?: { jobId: string; projectType: string; label: string }[];
   projectTypes?: ProjectType[];
 };
@@ -81,9 +81,9 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
   useEffect(() => () => stopHandoff.current?.(), []);
 
   function openProperty() {
-    if (!parcelUrl || stopHandoff.current) return;
+    if (!selectedUrl || stopHandoff.current) return;
     setError(''); setWaitingForOwner(true);
-    stopHandoff.current = openOwnerHandoff(parcelUrl, message => {
+    stopHandoff.current = openOwnerHandoff(selectedUrl, message => {
       stopHandoff.current = null; setWaitingForOwner(false); setError(message);
     }, () => window.location.replace('/studio'));
   }
@@ -159,16 +159,17 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
     };
   }, [busy, connect, creating, currentJob, dirty, parcel, receive, report]);
 
+  const selectedUrl = parcelUrl && parcel?.blklot ? new URL('/?forgeParcel=' + encodeURIComponent(parcel.blklot), parcelUrl).href : parcelUrl;
   const choices = parcel?.projectTypes;
   const choice = choices?.find(entry => entry.id === typeId) ?? choices?.[0];
   const showForm = !item || creating;
   return <main className={styles.studio}>
     <header><h1>Private Creator Studio</h1>{parcel && <p>{parcel.propertyName}</p>}</header>
     {error && <p role="alert">{error}</p>}
-    {recovery === 'parcel' && parcelUrl && <a href={parcelUrl} referrerPolicy="no-referrer">Open 84 Meadowbrook Dr in Multyverz</a>}
+    {recovery === 'parcel' && parcelUrl && <a href={selectedUrl ?? undefined} referrerPolicy="no-referrer">Open {parcel?.propertyName ?? "84 Meadowbrook Dr"} in Multyverz</a>}
     {recovery === 'connect' && parcelUrl && <section>
       {waitingForOwner && <p role="status">Finish the ownership check in the Multyverz window. You’ll return here to confirm the connection.</p>}
-      <button disabled={busy || waitingForOwner} onClick={openProperty}>Connect 84 Meadowbrook Dr</button>
+      <button disabled={busy || waitingForOwner} onClick={openProperty}>Connect {parcel?.propertyName ?? "84 Meadowbrook Dr"}</button>
       {waitingForOwner && <button onClick={() => {
         stopHandoff.current?.(); stopHandoff.current = null; setWaitingForOwner(false);
       }}>Cancel</button>}
@@ -237,14 +238,15 @@ export function Studio({ login, handoff, parcelUrl, connectorOrigin }: { connect
       {item.signedReceipt && <details><summary>Submission receipt</summary><p><code>{item.signedReceipt.receipt.receiptId}</code> · {item.signedReceipt.receipt.fileCount} files</p></details>}
       {item.validation?.diagnostics?.map((d, i) => <p key={i}>{d.message}</p>)}
       {item.job.state === 'preview_requested' && item.validation?.artifactDigest && <ParcelRelease
-        noun={item.projectType === 'signal-run' || item.projectType === 'browser-game' ? 'game' : 'greeting'}
+        propertyName={parcel?.propertyName}
+        noun={item.projectType?.startsWith('mp-') || item.projectType === 'signal-run' || item.projectType === 'browser-game' ? 'game' : 'greeting'}
         key={item.job.currentSubmissionId} jobId={item.job.jobId} submissionId={item.job.currentSubmissionId}
         artifact={item.validation.artifactDigest} onError={report} />}
       {(item.job.state === 'validation_rejected' || item.job.state === 'preview_requested') && <button disabled={busy} onClick={() => void run(async () => {
         await request(base + '/revise', 'POST', { parentSubmissionId: item.job.currentSubmissionId });
         await refresh();
       })}>{item.job.state === 'validation_rejected' ? 'Revise source' : 'Create an update'}</button>}
-      {item.job.state === 'drafting' && item.parentSubmissionId && parcelUrl && <a href={parcelUrl} referrerPolicy="no-referrer">View 84 Meadowbrook Dr in Multyverz</a>}
+      {item.job.state === 'drafting' && item.parentSubmissionId && parcelUrl && <a href={selectedUrl ?? undefined} referrerPolicy="no-referrer">View {parcel?.propertyName ?? "84 Meadowbrook Dr"} in Multyverz</a>}
     </section>}
     {!connect && !recovery && <button disabled={busy} onClick={() => {
       if (!dirty || window.confirm('Discard your unsaved edit and reload the saved project?')) void run(refresh);

@@ -5,24 +5,25 @@ import { MarketplaceDraft } from './MarketplaceDraft';
 import { MarketplaceReview, type ReviewCandidate } from './MarketplaceReview';
 import { request, StudioError } from './request';
 
-function releasePhases(noun: 'game' | 'greeting' | 'project') {
+function releasePhases(noun: 'game' | 'greeting' | 'project', property: string) {
   return {
-    unplayed: { label: 'Ready to try privately', action: `Try this ${noun} at 84 Meadowbrook Dr` },
-    played: { label: 'Tried privately · awaiting your approval', action: 'Review for 84 Meadowbrook Dr' },
-    approved: { label: 'Approved · ready to go live', action: 'Review before going live at 84 Meadowbrook Dr' },
-    active: { label: `This ${noun} is live`, action: `Manage the live ${noun} at 84 Meadowbrook Dr` },
-    superseded: { label: `This ${noun} was previously live`, action: 'See the live project at 84 Meadowbrook Dr' },
+    unplayed: { label: 'Ready to try privately', action: `Try this ${noun} at ${property}` },
+    played: { label: 'Tried privately · awaiting your approval', action: 'Review for ' + property },
+    approved: { label: 'Approved · ready to go live', action: 'Review before going live at ' + property },
+    active: { label: `This ${noun} is live`, action: `Manage the live ${noun} at ${property}` },
+    superseded: { label: `This ${noun} was previously live`, action: 'See the live project at ' + property },
   };
 }
 type Release = { state: keyof ReturnType<typeof releasePhases>; receiptId: string | null; revision: number;
   submissionId: string; artifactDigest: string | null; parcelUrl: string; marketplaceDraftAvailable?: boolean };
 
-export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting', savedCandidate }: {
+export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = 'greeting', propertyName = '84 Meadowbrook Dr', savedCandidate }: {
+  propertyName?: string;
   noun?: 'game' | 'greeting' | 'project';
   jobId: string; submissionId: string; artifact: string; onError: (reason: unknown) => void;
   savedCandidate?: ReviewCandidate;
 }) {
-  const phases = releasePhases(noun);
+  const phases = releasePhases(noun, propertyName);
   const [release, setRelease] = useState<Release | null>(null);
   const [failure, setFailure] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -79,7 +80,7 @@ export function ParcelRelease({ jobId, submissionId, artifact, onError, noun = '
       if (!pending.signal.aborted) setOpening(false);
     }
   }
-  return <section aria-labelledby="parcel-release"><h2 id="parcel-release">84 Meadowbrook Dr</h2>
+  return <section aria-labelledby="parcel-release"><h2 id="parcel-release">{propertyName}</h2>
     {!release && <p role="status">{blocked ? 'Playback is blocked for this version.' :
       failure ? `Multyverz could not confirm the status of this ${noun}.` : `Checking this ${noun} in Multyverz…`}</p>}
     {blocked && <button onClick={() => setRetry(n => n + 1)}>Check again</button>}

@@ -112,6 +112,8 @@ def connect(db: StateDB, member: str, code: str) -> None:
         raise fail(409, "handoff_used")
     answer = host.redeem(code)
     binding = {k: answer[k] for k in ("subjectRef", "propertyRef", "ownerEpoch")}
+    if "blklot" in answer:
+        binding["blklot"] = answer["blklot"]
     with db.transaction():
         if db.query_one("SELECT 1 FROM studio_handoffs WHERE digest=?", (hashed,)):
             raise fail(409, "handoff_used")
@@ -177,12 +179,21 @@ def project_info(job_id: str, project_type: str) -> Doc:
 
 
 def installed_package(property_id: str, profile: ProjectType) -> tuple[Starter, Doc]:
+    if profile.build_check == "multiplayerBuild" and profile.plugin_id:
+        from forge_api.services.studio_multiplayer import installed
+
+        return installed(property_id, profile.plugin_id)
     starter = starter_for(property_id, profile)
     evidence = {}
     if profile.plugin_id == "signal-run":
         evidence["authorReferences"] = game_references(starter, profile)
         evidence["gameConsumer"] = game_consumer(starter).model_dump()
     return starter, evidence
+
+
+def property_name(binding: Doc) -> str:
+    lot = binding.get("blklot", host.LOT)
+    return "84 Meadowbrook Dr" if lot == host.LOT else "Parcel " + str(lot)
 
 
 def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
@@ -199,12 +210,14 @@ def overview(db: StateDB, member: str, *, include_catalog: bool = True) -> Doc:
         )
         projects = [project_info(row["id"], row["project_type"]) for row in rows]
         result = {
-            "propertyName": "84 Meadowbrook Dr",
+            "propertyName": property_name(binding),
             "jobIds": [r["id"] for r in rows],
             "projects": projects,
         }
         if not include_catalog:
             return result
+        if binding.get("blklot", host.LOT) != host.LOT:
+            result["blklot"] = binding["blklot"]
         existing = {row["project_type"] for row in rows}
         options = []
         for key, profile in PROJECT_TYPES.items():
