@@ -83,6 +83,19 @@ test.describe('the Data app theme switch', () => {
     await expect.poll(() => background(wrapper(page))).toBe(LIGHT_BG);
   });
 
+  test('in light, the AppBar and accent text stay readable', async ({ page }) => {
+    await page.goto('/apps/data');
+    await (await settled(page)).click();
+    await expect(wrapper(page)).toHaveAttribute('data-theme', 'light');
+    // The AppBar's own glass turns light with the palette, so its dark title reads.
+    await expect
+      .poll(() => background(page.locator('[data-theme="light"] > header')))
+      .toBe('rgba(244, 246, 250, 0.85)');
+    // Gold used as text is the dark light-mode gold, not the night gold.
+    const accent = await wrapper(page).evaluate((element) => getComputedStyle(element).getPropertyValue('--accent').trim());
+    expect(accent).toBe('#8a5a00');
+  });
+
   test('turning it back on restores dark after a reload', async ({ page }) => {
     await page.goto('/apps/data');
     await (await settled(page)).click();
