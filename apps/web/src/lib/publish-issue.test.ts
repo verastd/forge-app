@@ -86,6 +86,12 @@ describe('issueBody', () => {
     expect(body).toContain('tests/acceptance/issue-');
   });
 
+  it("names the proposal without a #, which GitHub would link to issue or pull request 1", () => {
+    const body = issueBody(1, DRAFT, SPEC, URL_OF);
+    expect(body.startsWith(`From proposal 1 on the Propose floor: ${URL_OF}`)).toBe(true);
+    expect(body).not.toContain('#1');
+  });
+
   it('keeps every line of the summary and criteria on one line', () => {
     const body = issueBody(1, { ...DRAFT, civilianSummary: 'One\n## Fake heading', acceptanceCriteria: ['a\n\n## b', ''] }, undefined, URL_OF);
     expect(body).not.toMatch(/^## Fake heading$/m);

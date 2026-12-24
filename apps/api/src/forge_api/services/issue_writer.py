@@ -136,7 +136,7 @@ def issue_body(draft: IssueDraft, scope: str) -> str:
     criteria = [line for line in map(_one_line, draft.acceptance_criteria) if line]
     risks = [line for line in map(_one_line, draft.risks) if line]
     lines = [
-        f"From proposal #{draft.proposal_id} on the Propose floor: {draft.proposal_url}",
+        f"From proposal {draft.proposal_id} on the Propose floor: {draft.proposal_url}",
         "",
         "## Civilian summary",
         "",

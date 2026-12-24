@@ -116,6 +116,9 @@ def test_files_a_new_issue_with_the_task_spec_and_labels(token_env: Mapping[str,
     assert scope in text
     assert "## Risks\n\n- Contrast" in text
     assert "https://forge.example/propose/7" in text
+    # "#7" would make GitHub link the issue to pull request or issue 7.
+    assert text.startswith("From proposal 7 on the Propose floor: ")
+    assert "#7" not in text
     for call in github.calls:
         assert call.headers["Authorization"] == f"Bearer {TOKEN}"
         assert TOKEN not in repr(call)

@@ -77,7 +77,7 @@ export function issueBody(
   const criteria = draft.acceptanceCriteria.map(oneLine).filter((line) => line !== '');
   const risks = (spec?.risks ?? []).map(oneLine).filter((line) => line !== '');
   return [
-    `From proposal #${proposalId} on the Propose floor: ${proposalUrl}`,
+    `From proposal ${proposalId} on the Propose floor: ${proposalUrl}`,
     '',
     '## Civilian summary',
     '',
