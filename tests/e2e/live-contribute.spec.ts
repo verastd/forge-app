@@ -266,6 +266,18 @@ test.describe('claiming, on the live build', () => {
     await openBridge(page);
     await serve(page, '**/bff/bridge/tasks/1', detail());
     const answers: Array<[number, unknown, Record<string, string>, string]> = [
+      [
+        403,
+        { error: 'acceptance_tests_missing' },
+        {},
+        'The spec author needs to add the acceptance tests before you can claim this task.',
+      ],
+      [
+        403,
+        { error: 'acceptance_check_unavailable' },
+        {},
+        'Foreman could not check the acceptance tests. Try again shortly.',
+      ],
       [403, { error: 'tier_too_low', tierFloor: 'T2' }, {}, 'This task needs a contributor tier above T0; it opens up as you ship work.'],
       [
         409,

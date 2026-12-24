@@ -77,7 +77,9 @@ test('the played receipt opens a prefill and saves only on the creator’s expli
     expect(body.artifactDigest).toBe(artifact);
     if (body.action === 'prepare') return route.fulfill({ json: { ...evidence, listing, state: 'prefill' } });
     expect(body.action).toBe('create');
-    expect(body.listing).toEqual({ ...listing, assetUse: 'Original shapes', ownership: 'Test creator', license: 'Test license' });
+    expect(body.listing).toEqual({
+      ...listing, assetUse: 'Original shapes', ownership: 'Test creator', license: 'Multyverz free pilot, play only',
+    });
     if (++writes === 1) {
       key = body.requestId;
       return route.fulfill({ status: 503, json: { error: 'unavailable' } });
@@ -93,16 +95,18 @@ test('the played receipt opens a prefill and saves only on the creator’s expli
   await page.reload();
   await prepare.click();
   await expect(page.getByLabel('Listing title')).toHaveValue('Signal Run');
-  await expect(page.getByLabel('Distribution license')).toHaveValue('');
+  const license = page.getByLabel('Distribution license');
+  await expect(license).toHaveValue('Multyverz free pilot, play only');
+  await expect(license).toHaveJSProperty('readOnly', true);
   await page.getByLabel('Assets used and where they came from').fill('Original shapes');
   await page.getByLabel('Who owns this game and its assets?').fill('Test creator');
-  await page.getByLabel('Distribution license').fill('Test license');
   expect(writes).toBe(0);
   const save = page.getByRole('button', { name: 'Save private review draft' });
   await save.click();
   await expect(page.getByRole('region', { name: 'Marketplace review draft' }).getByRole('alert')).toContainText('unavailable');
   await save.click();
   await expect(page.getByRole('heading', { name: 'Saved private Marketplace draft' })).toBeVisible();
+  await expect(license).toHaveValue('Multyverz free pilot, play only');
   await expect(save).toHaveCount(0);
 });
 
