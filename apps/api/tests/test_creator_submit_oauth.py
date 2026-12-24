@@ -45,11 +45,12 @@ def test_submit_requires_its_own_registration_and_consent(client, user_headers, 
     use_connector(monkeypatch, creator_studio=True)
     monkeypatch.setenv("FORGE_STUDIO_CONNECTOR_SUBMIT", "1")
     discovery = client.get("/.well-known/oauth-protected-resource/mcp").json()
-    assert discovery["scopes_supported"] == [TASKS, READ, SUBMIT]
-    for registration in (register(client), register(client, scope=READ)):
-        higher = authorize_params(registration, new_pkce(), scope=SUBMIT)
-        denied = client.post("/api/oauth/authorize/approve", json=higher, headers=user_headers)
-        assert denied.status_code == 400 and denied.json()["error"] == "invalid_scope"
+    assert discovery["scopes_supported"] == [TASKS]
+    plain = authorize_params(register(client), new_pkce(), scope=SUBMIT)
+    assert client.post("/api/oauth/authorize/check", json=plain).json()["scopes"] == [TASKS]
+    higher = authorize_params(register(client, scope=READ), new_pkce(), scope=SUBMIT)
+    denied = client.post("/api/oauth/authorize/approve", json=higher, headers=user_headers)
+    assert denied.status_code == 400 and denied.json()["error"] == "invalid_scope"
 
     all_scopes = f"{TASKS} {READ} {SUBMIT}"
     registered = register(client, scope=all_scopes)
@@ -69,7 +70,7 @@ def test_submit_requires_its_own_registration_and_consent(client, user_headers, 
         for name in SUBMIT_TOOLS:
             call = rpc(client, narrower["access_token"], "tools/call", {"name": name})
             assert call.json()["error"]["code"] == -32602
-        refused = client.post(
+        widened = client.post(
             "/oauth/token",
             data={
                 "grant_type": "refresh_token",
@@ -78,8 +79,14 @@ def test_submit_requires_its_own_registration_and_consent(client, user_headers, 
                 "scope": all_scopes,
             },
         )
-        assert refused.status_code == 400 and refused.json()["error"] == "invalid_scope"
-        assert refresh(client, registered, narrower["refresh_token"]).json()["scope"] == scope
+        if scope == READ:
+            # A creator grant refuses a refresh that asks for more.
+            assert widened.status_code == 400 and widened.json()["error"] == "invalid_scope"
+            assert refresh(client, registered, narrower["refresh_token"]).json()["scope"] == scope
+        else:
+            # A task grant ignores the request: its tokens keep the stored forge.tasks.
+            assert widened.status_code == 200 and widened.json()["scope"] == TASKS
+            assert tools_for(client, widened.json()["access_token"]).isdisjoint(SUBMIT_TOOLS)
 
     grant_list = client.get("/api/oauth/grants", headers=user_headers).json()["agents"]
     grant = next(item for item in grant_list if item["scopes"] == [SUBMIT])

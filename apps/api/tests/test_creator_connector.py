@@ -28,9 +28,9 @@ def token(client, registration, user, scope):
 
 def test_consent_isolated_on_same_client(client, user_headers, monkeypatch):
     use_connector(monkeypatch, creator_studio=True)
+    # The task resource lists only forge.tasks; a client registered for READ can still ask.
     assert client.get("/.well-known/oauth-protected-resource/mcp").json()["scopes_supported"] == [
-        TASKS,
-        READ,
+        TASKS
     ]
     challenge = rpc(client, None, "tools/list").headers["WWW-Authenticate"]
     assert "resource_metadata=" in challenge and "scope=" not in challenge
@@ -62,12 +62,12 @@ def test_consent_isolated_on_same_client(client, user_headers, monkeypatch):
     )
 
     form = {"grant_type": "refresh_token", "client_id": registration["client_id"]}
-    assert (
-        client.post(
-            "/oauth/token", data={**form, "refresh_token": task["refresh_token"], "scope": READ}
-        ).json()["error"]
-        == "invalid_scope"
-    )
+    # A task grant ignores a refresh's scope: the tokens keep the stored grant's forge.tasks.
+    unwidened = client.post(
+        "/oauth/token", data={**form, "refresh_token": task["refresh_token"], "scope": READ}
+    ).json()
+    assert unwidened["scope"] == TASKS
+    assert tool_names(client, unwidened["access_token"]).isdisjoint(TOOLS)
     assert (
         client.post(
             "/oauth/token",
@@ -104,12 +104,9 @@ def test_flag_and_registration_ceiling(client, user_headers, monkeypatch):
     use_connector(monkeypatch, creator_studio=True)
     key = new_pkce()
     legacy_request = authorize_params(legacy, key, scope=READ)
-    assert (
-        client.post(
-            "/api/oauth/authorize/approve", json=legacy_request, headers=user_headers
-        ).json()["error"]
-        == "invalid_scope"
-    )
+    # A client registered without a creator scope only ever gets forge.tasks.
+    legacy_code = approve(client, legacy_request, user_headers)
+    assert exchange(client, legacy, legacy_code, key, scope=READ).json()["scope"] == TASKS
     registration = register(client, scope=READ)
     default = authorize_params(registration, key, scope=None)
     assert (

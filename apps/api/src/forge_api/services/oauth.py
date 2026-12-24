@@ -108,6 +108,8 @@ HOSTED_CLIENT_ORIGINS: Final = frozenset(
 SCOPE: Final = "forge.tasks"
 CREATOR_READ: Final = "forge.creator.read"
 CREATOR_SUBMIT: Final = "forge.creator.submit"
+#: Words MCP clients add to any authorize or token request; never FORGE permissions.
+IGNORED_SCOPE_WORDS: Final = frozenset({"offline_access", "openid", "profile", "email"})
 CREATOR_SCOPES: Final = (CREATOR_READ, CREATOR_SUBMIT)
 CREATOR_CLIENT_VERSION: Final = "fc2"
 CREATOR_ACCESS_PREFIX: Final = "forge_cr_at_"
@@ -383,9 +385,17 @@ def canonical_scope(scopes: frozenset[str]) -> str:
 
 
 def resource_scopes(config: ConnectorConfig) -> tuple[str, ...]:
+    """What this resource can grant: a client registered for them may ask for them."""
     if config.job_id:
         return tuple(scope for scope in CREATOR_SCOPES if scope in supported_scopes())
     return supported_scopes()
+
+
+def advertised_scopes(config: ConnectorConfig) -> tuple[str, ...]:
+    """What the metadata documents list. MCP clients copy `scopes_supported` into their
+    registration and authorize requests, so the plain task resource lists only forge.tasks:
+    Studio's creator connector is a job's own resource, which lists its creator scopes."""
+    return resource_scopes(config) if config.job_id else (SCOPE,)
 
 
 def protected_resource_metadata(config: ConnectorConfig) -> dict[str, Any]:
@@ -393,7 +403,7 @@ def protected_resource_metadata(config: ConnectorConfig) -> dict[str, Any]:
     return {
         "resource": config.resource,
         "authorization_servers": [config.issuer],
-        "scopes_supported": list(resource_scopes(config)),
+        "scopes_supported": list(advertised_scopes(config)),
         "bearer_methods_supported": ["header"],
         "resource_name": RESOURCE_NAME,
     }
@@ -421,7 +431,7 @@ def authorization_server_metadata(config: ConnectorConfig) -> dict[str, Any]:
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": list(AUTH_METHODS),
         "revocation_endpoint_auth_methods_supported": list(AUTH_METHODS),
-        "scopes_supported": list(resource_scopes(config)),
+        "scopes_supported": list(advertised_scopes(config)),
         "service_documentation": f"{origin}/connect",
         "authorization_response_iss_parameter_supported": True,
     }
@@ -1017,13 +1027,13 @@ def validate_authorization(
     )
     if resource is None:
         raise fail("invalid_target", f"resource must be {config.resource}.")
-    requested = None if params.scope is None else scope_words(params.scope)
-    if not _creator_authorization(config, client, requested):
+    if not _creator_authorization(config, client):
         # A task connector (Claude, Codex, Cursor) asks for whatever its client defaults
-        # to: nothing, OIDC words, offline_access. As before Studio, unknown words are
-        # dropped and the grant is forge.tasks.
+        # to: nothing, OIDC words, offline_access, or every scope the metadata listed. As
+        # before Studio, its request is ignored and the grant is forge.tasks.
         words = frozenset({SCOPE})
     else:
+        requested = None if params.scope is None else _forge_words(params.scope)
         default_scope = " ".join(client.scopes) if config.job_id else SCOPE
         words = scope_words(default_scope) if requested is None else requested
         if not words.issubset(client.scopes) or not words.issubset(resource_scopes(config)):
@@ -1035,17 +1045,18 @@ def validate_authorization(
     )
 
 
-def _creator_authorization(
-    config: ConnectorConfig, client: Client, requested: frozenset[str] | None
-) -> bool:
-    """Whether Studio's strict scope rules apply: a creator job's issuer, a client
-    registered with a creator scope, or a request that names one."""
-    creator = frozenset(CREATOR_SCOPES)
-    return bool(
-        config.job_id
-        or creator.intersection(client.scopes)
-        or (requested is not None and creator.intersection(requested))
-    )
+def _creator_authorization(config: ConnectorConfig, client: Client) -> bool:
+    """Whether Studio's strict scope rules apply: a creator job's issuer or a client
+    registered with a creator scope. A plain client is always a task authorization, even
+    when its request names a creator scope: it can only ever get forge.tasks."""
+    return bool(config.job_id or frozenset(CREATOR_SCOPES).intersection(client.scopes))
+
+
+def _forge_words(value: str) -> frozenset[str] | None:
+    """A creator request's scope without the OIDC and offline_access words clients add on
+    their own (FORGE always issues a refresh token), or None if nothing else is left."""
+    words = scope_words(value) - IGNORED_SCOPE_WORDS
+    return words or None
 
 
 def _client_and_redirect(config: ConnectorConfig, params: AuthorizeParams) -> tuple[Client, str]:
@@ -1336,17 +1347,15 @@ def _grant_for(db: StateDB, client: Client, code: Mapping[str, Any], now: int) -
 
 def _check_granted_scope(stored: str, params: Mapping[str, Sequence[str]]) -> None:
     """A creator grant's code or refresh must ask for exactly what was granted, if it asks
-    at all, and no request may name a creator scope it wasn't granted. Otherwise a task
-    grant ignores the request's scope, as task connectors always could."""
+    at all (OIDC and offline_access words aside). A task grant ignores the request's scope,
+    as task connectors always could: the tokens carry the stored grant's scope, so a task
+    grant can't become a creator grant whatever the request names."""
     granted = scope_words(stored)
-    requested = _param(params, "scope")
-    if not granted.intersection(CREATOR_SCOPES) and not (
-        requested is not None and scope_words(requested).intersection(CREATOR_SCOPES)
-    ):
+    if not granted.intersection(CREATOR_SCOPES):
         return
-    if not granted.issubset(supported_scopes()) or (
-        requested is not None and scope_words(requested) != granted
-    ):
+    raw = _param(params, "scope")
+    requested = None if raw is None else _forge_words(raw)
+    if not granted.issubset(supported_scopes()) or (requested is not None and requested != granted):
         raise OAuthError("invalid_scope", "A change in permissions requires new consent.")
 
 
