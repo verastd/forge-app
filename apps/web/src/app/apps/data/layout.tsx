@@ -10,6 +10,10 @@
  * The AppBar renders unconditionally (loading, closed, or open): it's the
  * only way back to the lobby once SiteChrome has stopped rendering the site
  * nav for anything under /apps/<slug> (Phase 2 addendum).
+ *
+ * The light/dark switch (issue #87) sits beside the section tabs, and the
+ * wrapper below carries `data-theme` so the light palette stays inside the
+ * Data app.
  */
 
 import Link from 'next/link';
@@ -21,6 +25,8 @@ import { AppBar } from '../../../components/AppBar';
 import { chipClass } from '../../../components/Chip';
 import { demoFlagFallback } from '../../../lib/flags';
 import { isDemoMode } from '../../../lib/mode';
+import styles from './data-theme.module.css';
+import { ThemeSwitch, useDataTheme } from './ThemeSwitch';
 
 const TABS: ReadonlyArray<{ href: string; label: string }> = [
   { href: '/apps/data', label: 'Overview' },
@@ -33,6 +39,7 @@ export default function DataLayout({ children }: { children: ReactNode }) {
   const demo = isDemoMode();
   const { flags, loading } = useFlags(demoFlagFallback());
   const open = demo || flags.upland_data;
+  const { theme, ready, toggle } = useDataTheme();
 
   let body: ReactNode;
 
@@ -66,8 +73,8 @@ export default function DataLayout({ children }: { children: ReactNode }) {
   } else {
     body = (
       <>
-        <nav className="subnav-bar" aria-label="Data sections">
-          <div className="subnav">
+        <div className={`subnav-bar ${styles.bar}`}>
+          <nav className="subnav" aria-label="Data sections">
             {TABS.map((tab) => {
               const current = pathname === tab.href;
               return (
@@ -81,17 +88,19 @@ export default function DataLayout({ children }: { children: ReactNode }) {
                 </Link>
               );
             })}
-          </div>
-        </nav>
+          </nav>
+          <ThemeSwitch theme={theme} ready={ready} onToggle={toggle} />
+        </div>
         {children}
       </>
     );
   }
 
+  // The wrapper carries the theme for everything under /apps/data, the AppBar included.
   return (
-    <>
+    <div className={styles.wrapper} data-theme={theme}>
       <AppBar title="Data" slug="data" />
       {body}
-    </>
+    </div>
   );
 }
