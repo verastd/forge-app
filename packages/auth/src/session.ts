@@ -15,7 +15,7 @@ import { AuthError } from './errors.js';
 import { isAvatarUrl, isDisplayName, isGitHubLogin, isGitHubUserId } from './github.js';
 import { isGoogleLogin, isGoogleSub } from './google.js';
 import { isPersonaLogin, isPersonaPair, isPersonaSub } from './persona.js';
-import { isDiscordLogin, isDiscordSub } from './supabase.js';
+import { isDiscordLogin, isDiscordSub, isTwitchLogin, isTwitchSub } from './supabase.js';
 
 /** The shortest secret this package seals, opens or signs with. */
 export const MIN_SECRET_LENGTH = 32;
@@ -37,10 +37,11 @@ export interface SessionClaims {
   v: 1;
   /**
    * Who they are: a GitHub user id in decimal, `google:<id>` for someone signed
-   * in with Google, or `'demo'` for the practice account.
+   * in with Google, `discord:<id>` or `twitch:<id>` for someone signed in
+   * through Supabase, or `'demo'` for the practice account.
    */
   sub: string;
-  /** A GitHub login, or a Google member's `g.` handle (google.ts). */
+  /** A GitHub login, or a Google member's `g.` handle (google.ts), or a `d.` or `tw.` one (supabase.ts). */
   login: string;
   name: string | null;
   avatarUrl: string | null;
@@ -176,12 +177,13 @@ function readIdentity(value: unknown): SessionInput | null {
   const { sub, login, name, avatarUrl, demo } = value as Record<string, unknown>;
   if (
     typeof demo !== 'boolean' ||
-    // A GitHub id and login, a Google member's sub and handle (never mixed), or
+    // A GitHub id and login, a Google, Discord or Twitch member's sub and handle (never mixed), or
     // `'demo'`, which only the practice account may carry.
     !(
       (isGitHubUserId(sub) && isGitHubLogin(login)) ||
       (!demo && isGoogleSub(sub) && isGoogleLogin(login)) ||
       (!demo && isDiscordSub(sub) && isDiscordLogin(login)) ||
+      (!demo && isTwitchSub(sub) && isTwitchLogin(login)) ||
       (!demo && isPersonaSub(sub) && isPersonaLogin(login) && isPersonaPair(sub, login)) ||
       (demo && sub === 'demo' && isGitHubLogin(login))
     ) ||
@@ -216,7 +218,7 @@ function readSession(payload: Record<string, unknown>, now: number): SessionClai
 export async function sealSession(claims: SessionInput, secret: string, options?: TimeOptions): Promise<string> {
   const identity = readIdentity(claims);
   if (identity === null) {
-    throw new AuthError('invalid_claims', 'a session holds a valid GitHub, Google, Discord or test-persona identity, or the practice account');
+    throw new AuthError('invalid_claims', 'a session holds a valid GitHub, Google, Discord, Twitch or test-persona identity, or the practice account');
   }
   return sealToken({ v: 1, ...identity }, secret, SESSION_INFO, SESSION_TTL_SECONDS, options);
 }
@@ -230,15 +232,16 @@ export async function sealSession(claims: SessionInput, secret: string, options?
  */
 /**
  * A signed-in member's id in the lobby and everything keyed by member:
- * `gh:<id>` for GitHub, `go:<id>` for Google, `dc:<id>` for Discord; null for
- * the practice account.
+ * `gh:<id>` for GitHub, `go:<id>` for Google, `dc:<id>` for Discord, `tw:<id>`
+ * for Twitch; null for the practice account.
  */
 export function memberId(session: Pick<SessionClaims, 'sub' | 'demo'>): string | null {
   const { sub, demo } = session;
   if (demo) return null;
   if (isGitHubUserId(sub)) return `gh:${sub}`;
   if (isGoogleSub(sub)) return `go:${(sub as string).slice('google:'.length)}`;
-  return isDiscordSub(sub) ? `dc:${(sub as string).slice('discord:'.length)}` : null;
+  if (isDiscordSub(sub)) return `dc:${(sub as string).slice('discord:'.length)}`;
+  return isTwitchSub(sub) ? `tw:${(sub as string).slice('twitch:'.length)}` : null;
 }
 
 /** Whether the session is a GitHub account (and so can do what needs one: contributing, the connector). */

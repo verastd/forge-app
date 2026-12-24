@@ -65,10 +65,11 @@ export async function googleSignIn(): Promise<GitHubAppConfig | null> {
 }
 
 /**
- * Supabase sign-in's settings (GitHub and Discord through Multyverz's
- * project), or null while it is off: the practice build, keys only good for
- * practice, the `github_signin` flag off, or no Supabase project configured.
- * When it is on, /signin offers it in place of FORGE's own GitHub App.
+ * Supabase sign-in's settings (the ways in FORGE_SUPABASE_PROVIDERS names,
+ * through Multyverz's project), or null while it is off: the practice build,
+ * keys only good for practice, the `github_signin` flag off, or no Supabase
+ * project configured. When it is on, /signin offers its GitHub and Google in
+ * place of FORGE's own GitHub App and Google client.
  */
 export async function supabaseSignIn(): Promise<SupabaseSignInConfig | null> {
   const keys = sessionKeys();
@@ -89,7 +90,7 @@ export async function repoApp(): Promise<GitHubAppConfig | null> {
   const config = githubRepoConfig();
   if (config === null) return null;
   if ((await signInAvailability()) === 'github') return config;
-  return (await supabaseSignIn()) !== null ? config : null;
+  return (await supabaseSignIn())?.providers.includes('github') === true ? config : null;
 }
 
 /**

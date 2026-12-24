@@ -6,8 +6,8 @@
  * nothing but `@forge/auth` and the dependency-free `./api-url` and
  * `./repo-app` (no `@forge/flags`, no `node:` built-ins).
  */
-import { MIN_SECRET_LENGTH, resolveSessionKeys, supabaseBaseUrl, testPersonasOn } from '@forge/auth';
-import type { SessionKeys } from '@forge/auth';
+import { MIN_SECRET_LENGTH, resolveSessionKeys, SUPABASE_PROVIDERS, supabaseBaseUrl, testPersonasOn } from '@forge/auth';
+import type { SessionKeys, SupabaseProvider } from '@forge/auth';
 
 import { usableApiBase } from './api-url';
 import { repoAppSettings } from './repo-app';
@@ -136,22 +136,43 @@ export interface SupabaseSignInConfig {
   url: string;
   anonKey: string;
   origin: string;
+  /** The ways in /signin offers through it, in Multyverz's order (Google, Discord, GitHub, Twitch). Never empty. */
+  providers: readonly SupabaseProvider[];
+}
+
+/** Multyverz's three ways in, what FORGE offers through Supabase unless told otherwise. */
+export const DEFAULT_SUPABASE_PROVIDERS: readonly SupabaseProvider[] = ['google', 'discord', 'github'];
+
+/**
+ * FORGE_SUPABASE_PROVIDERS, a comma list of `github`, `discord`, `google`
+ * and `twitch` (any case, spaces allowed), as the ways in to offer, in
+ * Multyverz's order whatever order it lists them in. Unset or blank means
+ * {@link DEFAULT_SUPABASE_PROVIDERS}; unknown names are ignored, so a list of
+ * nothing but unknown names offers none.
+ */
+export function supabaseProviders(raw: string | undefined): readonly SupabaseProvider[] {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_SUPABASE_PROVIDERS;
+  const named = new Set(raw.split(',').map((name) => name.trim().toLowerCase()));
+  return SUPABASE_PROVIDERS.filter((provider) => named.has(provider));
 }
 
 /**
- * Sign-in through a Supabase project's Auth (Multyverz's), offering GitHub and
- * Discord from one account: FORGE_SUPABASE_URL (an https project URL, no
- * path) and FORGE_SUPABASE_ANON_KEY (its publishable key, public by design),
- * with the public origin, whose `/auth/supabase/callback` must be on the
- * project's allowed redirect URLs. Null when any piece is missing or
- * unusable, which leaves FORGE's own GitHub App sign-in as it was.
+ * Sign-in through a Supabase project's Auth (Multyverz's), offering the ways
+ * in FORGE_SUPABASE_PROVIDERS names (`supabaseProviders`) from one account:
+ * FORGE_SUPABASE_URL (an https project URL, no path) and
+ * FORGE_SUPABASE_ANON_KEY (its publishable key, public by design), with the
+ * public origin, whose `/auth/supabase/callback` must be on the project's
+ * allowed redirect URLs. Null when any piece is missing or unusable, or the
+ * list names no provider FORGE knows, which leaves FORGE's own GitHub App and
+ * Google sign-in as they were.
  */
 export function supabaseConfig(): SupabaseSignInConfig | null {
   const url = supabaseBaseUrl(process.env.FORGE_SUPABASE_URL);
   const anonKey = process.env.FORGE_SUPABASE_ANON_KEY?.trim();
   const origin = publicOrigin();
-  if (url === null || !anonKey || origin === null) return null;
-  return { url, anonKey, origin };
+  const providers = supabaseProviders(process.env.FORGE_SUPABASE_PROVIDERS);
+  if (url === null || !anonKey || origin === null || providers.length === 0) return null;
+  return { url, anonKey, origin, providers };
 }
 
 /**

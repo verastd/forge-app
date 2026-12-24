@@ -29,10 +29,13 @@ export {
   isDiscordLogin,
   isDiscordSub,
   isSupabaseProvider,
+  isTwitchLogin,
+  isTwitchSub,
   memberFromSupabaseUser,
   SUPABASE_PROVIDERS,
   supabaseAuthorizeUrl,
   supabaseBaseUrl,
+  twitchHandle,
 } from './supabase.js';
 export type { SupabaseAuthorizeUrlParams, SupabaseConfig, SupabaseExchangeParams, SupabaseMember, SupabaseProvider } from './supabase.js';
 export { acceptSession, DEV_SESSION_SECRET, resolveSessionKeys, sessionAllowed } from './keys.js';

@@ -51,6 +51,9 @@ _GOOGLE_LOGIN = re.compile(r"g\.[a-z0-9](?:[a-z0-9-]{0,36})")
 # id or login either.
 _DISCORD_SUB = re.compile(r"discord:[0-9]{1,25}")
 _DISCORD_LOGIN = re.compile(r"d\.[a-z0-9](?:[a-z0-9-]{0,36})")
+# Someone signed in with Twitch through Supabase: never a GitHub id or login either.
+_TWITCH_SUB = re.compile(r"twitch:[0-9]{1,25}")
+_TWITCH_LOGIN = re.compile(r"tw\.[a-z0-9](?:[a-z0-9-]{0,35})")
 # A test persona (@forge/auth's persona.ts), on a staging server that switches them on
 # (FORGE_TEST_PERSONAS=1): made-up members for rehearsals, never a real account.
 TEST_PERSONAS_ENV = "FORGE_TEST_PERSONAS"
@@ -69,7 +72,8 @@ class InvalidAssertion(Exception):
 @dataclass(frozen=True)
 class Identity:
     """A signed-in member: a GitHub user id and login, a Google member's `google:<id>`
-    and `g.` handle, or a Discord member's `discord:<id>` and `d.` handle."""
+    and `g.` handle, a Discord member's `discord:<id>` and `d.` handle, or a Twitch
+    member's `twitch:<id>` and `tw.` handle."""
 
     sub: str
     login: str
@@ -82,29 +86,33 @@ class Identity:
 
     @property
     def member_id(self) -> str:
-        """Their id in the lobby and everything keyed by member: `gh:`, `go:` or `dc:<id>`."""
+        """Their id in the lobby and everything keyed by member: `gh:`, `go:`, `dc:` or
+        `tw:<id>`."""
         return member_id(self.sub)
 
 
 def member_id(sub: str) -> str:
-    """A member's id from their sub: `gh:<GitHub id>`, `go:<id>` for `google:<id>`, or
-    `dc:<id>` for `discord:<id>`."""
+    """A member's id from their sub: `gh:<GitHub id>`, `go:<id>` for `google:<id>`,
+    `dc:<id>` for `discord:<id>`, or `tw:<id>` for `twitch:<id>`."""
     if _fullmatch(sub, _SUB):
         return f"gh:{sub}"
     if sub.startswith("persona:"):
         return f"ts:{sub.removeprefix('persona:')}"
     if sub.startswith("discord:"):
         return f"dc:{sub.removeprefix('discord:')}"
+    if sub.startswith("twitch:"):
+        return f"tw:{sub.removeprefix('twitch:')}"
     return f"go:{sub.removeprefix('google:')}"
 
 
 def _valid_pair(sub: object, login: object) -> bool:
-    """A GitHub id with a GitHub login, a Google sub with a Google handle, or a Discord sub
-    with a Discord handle: never mixed."""
+    """A GitHub id with a GitHub login, a Google sub with a Google handle, a Discord sub
+    with a Discord handle, or a Twitch sub with a Twitch handle: never mixed."""
     return (
         (_fullmatch(sub, _SUB) and _fullmatch(login, _LOGIN))
         or (_fullmatch(sub, _GOOGLE_SUB) and _fullmatch(login, _GOOGLE_LOGIN))
         or (_fullmatch(sub, _DISCORD_SUB) and _fullmatch(login, _DISCORD_LOGIN))
+        or (_fullmatch(sub, _TWITCH_SUB) and _fullmatch(login, _TWITCH_LOGIN))
         or _persona_pair(sub, login)
     )
 

@@ -11,7 +11,7 @@ import { AuthError } from './errors.js';
 import { isGitHubLogin, isGitHubUserId } from './github.js';
 import { isGoogleLogin, isGoogleSub } from './google.js';
 import { isPersonaPair } from './persona.js';
-import { isDiscordLogin, isDiscordSub } from './supabase.js';
+import { isDiscordLogin, isDiscordSub, isTwitchLogin, isTwitchSub } from './supabase.js';
 import { isStrongSecret, MIN_SECRET_LENGTH, nowSeconds } from './session.js';
 import type { TimeOptions } from './session.js';
 
@@ -41,8 +41,9 @@ export interface AssertionOptions extends TimeOptions {
  * @throws AuthError `weak_secret` if `secret` is shorter than 32 characters.
  * @throws AuthError `invalid_identity` unless `sub` is a GitHub user id and
  *   `login` a GitHub login, or `sub` a Google member's `google:<id>` and
- *   `login` their `g.` handle, or a Discord member's `discord:<id>` and `d.`
- *   handle (the API decides what each may do). That makes
+ *   `login` their `g.` handle, a Discord member's `discord:<id>` and `d.`
+ *   handle, or a Twitch member's `twitch:<id>` and `tw.` handle (the API
+ *   decides what each may do). That makes
  *   demo sessions (`sub: 'demo'`) unable to mint, by design.
  */
 export async function mintApiAssertion(
@@ -61,9 +62,10 @@ export async function mintApiAssertion(
     !(isGitHubUserId(sub) && isGitHubLogin(login)) &&
     !(isGoogleSub(sub) && isGoogleLogin(login)) &&
     !(isDiscordSub(sub) && isDiscordLogin(login)) &&
+    !(isTwitchSub(sub) && isTwitchLogin(login)) &&
     !isPersonaPair(sub, login)
   ) {
-    throw new AuthError('invalid_identity', 'only a GitHub, Google or Discord identity can call the API');
+    throw new AuthError('invalid_identity', 'only a GitHub, Google, Discord or Twitch identity can call the API');
   }
   const iat = nowSeconds(now);
   return new SignJWT({ login })

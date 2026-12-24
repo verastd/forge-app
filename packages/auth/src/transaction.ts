@@ -82,7 +82,7 @@ export type GoogleAttempt = {
   provider?: undefined;
 };
 
-/** One sign-in attempt through Supabase (GitHub or Discord). Only the Supabase callback takes it. */
+/** One sign-in attempt through Supabase (Google, Discord, GitHub or Twitch). Only the Supabase callback takes it. */
 export type SupabaseAttempt = {
   state: string;
   verifier: string;

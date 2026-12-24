@@ -27,10 +27,11 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 /**
- * A robot an admin dresses (@forge/shared's AVATAR_ROBOT_ID): a member's, GitHub's `gh:`
- * or Google's `go:`, or a helper bot's `bot:` (the API checks which bots).
+ * A robot an admin dresses (@forge/shared's AVATAR_ROBOT_ID): a member's, GitHub's `gh:`,
+ * Google's `go:`, Discord's `dc:` or Twitch's `tw:`, or a helper bot's `bot:` (the API
+ * checks which bots).
  */
-const MEMBER = '(?:gh:[0-9]{1,20}|go:[0-9]{1,40}|dc:[0-9]{1,25}|bot:[a-z0-9][a-z0-9-]{0,31})';
+const MEMBER = '(?:gh:[0-9]{1,20}|go:[0-9]{1,40}|dc:[0-9]{1,25}|tw:[0-9]{1,25}|bot:[a-z0-9][a-z0-9-]{0,31})';
 const HEAD = '[a-z0-9][a-z0-9-]{0,39}';
 const SEGMENT = new RegExp(`^(?:members|heads|chest|${MEMBER}|${HEAD})$`);
 /** Room for a base64 file of `limit` bytes and the JSON around it. */

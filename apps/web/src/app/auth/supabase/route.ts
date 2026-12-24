@@ -1,10 +1,11 @@
 /**
- * GET /auth/supabase?provider=github|discord&next= — starts one sign-in
+ * GET /auth/supabase?provider=google|discord|github|twitch&next=: starts one sign-in
  * through Multyverz's Supabase project: a fresh PKCE pair sealed into the
  * short-lived transaction cookie (as a `supabase` attempt, which only
  * /auth/supabase/callback opens), then off to Supabase, which sends the
  * browser on to the provider. Without Supabase configured, sign-in off, or
- * an unknown provider, it goes back to /signin.
+ * a provider this server doesn't offer (FORGE_SUPABASE_PROVIDERS), it goes
+ * back to /signin.
  */
 import { COOKIE, cookieOptions, createPkcePair, isSupabaseProvider, randomToken, safeNext, sealTransaction, supabaseAuthorizeUrl } from '@forge/auth';
 import { cookies } from 'next/headers';
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const keys = sessionKeys();
   if (config === null || keys === null) return signInFailed('unavailable');
   const provider = request.nextUrl.searchParams.get('provider');
-  if (!isSupabaseProvider(provider)) return signInFailed('unavailable');
+  if (!isSupabaseProvider(provider) || !config.providers.includes(provider)) return signInFailed('unavailable');
 
   // Supabase carries no state of ours; the verifier is what ties the code to
   // this browser. The state is sealed anyway, so the attempt reads like every other.
