@@ -1,0 +1,218 @@
+{
+  "description": "Synthetic v1 interoperability vector. The public key verifies these fixtures only. Each source string is decoded before UTF-8 encoding.",
+  "publicKeyRawBase64url": "8Sy2rN2fF-t89EkevJwk9u71HIP1ktQEtIhKFcIHxNw",
+  "baseText": {
+    "src/main.js": "export const label = \"Hello\";\n",
+    "src/obsolete.css": ".old {}\n",
+    "src/style.css": ".label { color: teal; }\n"
+  },
+  "writes": {
+    "src/main.js": "export const label = \"Café 🎵\";\r\n"
+  },
+  "tombstones": [
+    "src/obsolete.css"
+  ],
+  "job": {
+    "type": "forge.creator.job.v1",
+    "tenantId": "tenant-test",
+    "projectId": "project-test",
+    "jobId": "job-test",
+    "propertyId": "property-test",
+    "ownershipEpoch": "epoch-7",
+    "createdBy": "actor-test",
+    "createdAt": "2026-12-02T14:00:00Z",
+    "state": "drafting",
+    "stateRevision": 3,
+    "manifestDigest": "sha256:1e01d34988e3bc41d1022197a8838054b87d0fc16d5acb02c55a4d587d5dbbc1",
+    "schemaVersion": "1.0",
+    "currentSubmissionId": "submission-test"
+  },
+  "signedManifest": {
+    "manifest": {
+      "type": "forge.creator.manifest.v1",
+      "issuer": "forge-app-test",
+      "keyId": "fixture-key",
+      "issuedAt": "2026-12-02T14:00:00Z",
+      "tenantId": "tenant-test",
+      "projectId": "project-test",
+      "jobId": "job-test",
+      "propertyId": "property-test",
+      "ownershipEpoch": "epoch-7",
+      "brief": "Show one private greeting.",
+      "base": {
+        "kind": "starter",
+        "revisionId": "starter-r1",
+        "inventoryDigest": "sha256:96fa862aada67e4be3eb8eda33f4e4ce3ec9c85a2b70d0a7e74611218343df75"
+      },
+      "sdk": {
+        "id": "sdk",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:bf703fb86c7f00e010f993623e7b433b7c7a34d1c6202d5dcdff4fb6b953ccb9"
+      },
+      "template": {
+        "id": "template",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:3f771083c48412b9f796c596314f33641f7b7e37e1e91d7539c664e7a504bd8c"
+      },
+      "context": {
+        "id": "context",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:e708c8202abe71ed15b21640cb17ea49f6e4c097a6113ecd78adf5a9f49a5899"
+      },
+      "assetRights": {
+        "id": "rights",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:a631a38361ff62f444149d1992b49f76cbdbece0a056e39bfde8fc76e447b902"
+      },
+      "validationProfile": {
+        "id": "profile",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:7a808eef303aa0c3755afc72ba9eb264ba01ba04eb7364d601c03c99c3f20f2d"
+      },
+      "capabilities": [],
+      "filePolicy": {
+        "writeRoots": [
+          "src"
+        ],
+        "extensions": [
+          ".css",
+          ".js"
+        ],
+        "requiredPaths": [
+          "src/main.js"
+        ]
+      },
+      "limits": {
+        "maxFileBytes": 49152,
+        "maxFiles": 50,
+        "maxSubmissionBytes": 524288,
+        "maxReadBytes": 32768
+      },
+      "acceptance": [
+        "Display the greeting from the entry module."
+      ],
+      "schemaVersion": "1.0",
+      "hostPolicy": {
+        "id": "host-policy",
+        "revisionId": "fixture-r1",
+        "digest": "sha256:1f524cae3c9dd796a085f579d9026e326cb79a434fa310fe3ef74fba8c3883fe"
+      }
+    },
+    "manifestDigest": "sha256:1e01d34988e3bc41d1022197a8838054b87d0fc16d5acb02c55a4d587d5dbbc1",
+    "signature": "JEKgvfFTSTlTZGPdN-GEOnAwFGJrAERR6vjNhbbptcp0aoXPtEHnUOBwWqUQAnNXtLgCp4VXGQ5hcDdf30w4CQ"
+  },
+  "inventory": {
+    "type": "forge.creator.inventory.v1",
+    "files": [
+      {
+        "path": "src/main.js",
+        "bytes": 36,
+        "digest": "sha256:bb0e2b2c75d1fd52ee2f0b367aebff145fec2e306947136b355eb344d1468f25"
+      },
+      {
+        "path": "src/style.css",
+        "bytes": 24,
+        "digest": "sha256:f61ee261f6631ed178a88f2238d7970619d044016941fece0e36aaff49bb1404"
+      }
+    ],
+    "schemaVersion": "1.0"
+  },
+  "finalize": {
+    "type": "forge.creator.finalize.v1",
+    "jobId": "job-test",
+    "expectedBaseRevisionId": "starter-r1",
+    "expectedDraftRevision": 3,
+    "expectedInventoryDigest": "sha256:7532f6d3edabff2f985a02613ddf6fc7f65de82c0e23ac3c89964c7749afaaef",
+    "idempotencyKey": "request-test",
+    "schemaVersion": "1.0",
+    "submissionId": "submission-test",
+    "manifestDigest": "sha256:1e01d34988e3bc41d1022197a8838054b87d0fc16d5acb02c55a4d587d5dbbc1"
+  },
+  "finalizeRequestDigest": "sha256:f5828352ab8b28bd7a7e12f747211831153c6f62e0a2323bd494bc3a9f295334",
+  "signedReceipt": {
+    "receipt": {
+      "type": "forge.creator.receipt.v1",
+      "issuer": "forge-app-test",
+      "keyId": "fixture-key",
+      "sealedAt": "2026-12-02T14:01:09Z",
+      "receiptId": "receipt-test",
+      "submissionId": "submission-test",
+      "sealedDraftRevision": 3,
+      "submittedBy": "actor-test",
+      "channel": "mcp",
+      "propertyId": "property-test",
+      "ownershipEpoch": "epoch-7",
+      "submission": {
+        "type": "forge.creator.submission.v1",
+        "tenantId": "tenant-test",
+        "projectId": "project-test",
+        "jobId": "job-test",
+        "manifestDigest": "sha256:1e01d34988e3bc41d1022197a8838054b87d0fc16d5acb02c55a4d587d5dbbc1",
+        "baseRevisionId": "starter-r1",
+        "inventoryDigest": "sha256:7532f6d3edabff2f985a02613ddf6fc7f65de82c0e23ac3c89964c7749afaaef",
+        "schemaVersion": "1.0"
+      },
+      "submissionDigest": "sha256:eb1d56a276aa7a4d8839af82ce099f9e7c0218a940de65d959b16a970ce32575",
+      "fileCount": 2,
+      "totalBytes": 60,
+      "validationProfileDigest": "sha256:7a808eef303aa0c3755afc72ba9eb264ba01ba04eb7364d601c03c99c3f20f2d",
+      "schemaVersion": "1.0"
+    },
+    "receiptDigest": "sha256:235dcc3e6f951bc3e856ecefa53eb4ccbbd73cde05f6cc024ccb6ce0a86b1df5",
+    "signature": "fSCuiOiuB8u820qSXJxjnNsuMHp_ZCqmzF9XlaycAQuBhVQJMnweY5MJUcQVs6XB9vTfQV5sfuZUBbyQsFykDg"
+  },
+  "cases": [
+    {
+      "change": "replayFinalize",
+      "expected": "same_receipt"
+    },
+    {
+      "change": "differentKeySameSealedDraft",
+      "expected": "same_receipt"
+    },
+    {
+      "change": "reuseKeyWithDifferentInventory",
+      "expected": "409 idempotency_conflict"
+    },
+    {
+      "change": "staleDraftRevision",
+      "expected": "409 stale_draft"
+    },
+    {
+      "change": "changeCRLFtoLF",
+      "expected": "409 inventory_changed"
+    },
+    {
+      "change": "addCaseAlias",
+      "expected": "422 invalid_path"
+    },
+    {
+      "change": "removeRequiredFile",
+      "expected": "422 missing_deliverables"
+    },
+    {
+      "change": "changeSignedBrief",
+      "expected": "invalid_manifest_signature"
+    },
+    {
+      "change": "changeSignedReceipt",
+      "expected": "invalid_receipt_signature"
+    },
+    {
+      "change": "differentOwnerRead",
+      "expected": "404 not_found"
+    },
+    {
+      "change": "revokedGrantReplay",
+      "expected": "401 invalid_token"
+    },
+    {
+      "change": "ownershipEpochAdvanced",
+      "expected": "403 entitlement_revoked"
+    },
+    {
+      "change": "entitlementUnavailable",
+      "expected": "503 entitlement_unavailable"
+    }
+  ]
+}

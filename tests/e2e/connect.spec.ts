@@ -24,8 +24,8 @@ import {
   MAX_VALUE_LENGTH,
   oauthFields,
   returnTarget,
-  scopesDescribed,
 } from '../../apps/web/src/app/oauth/authorize/oauth-request';
+import { allowedActions, connectionAccess, scopesDescribed } from '../../apps/web/src/lib/connector-permissions';
 import { DEMO_API_PORT } from './helpers/env';
 import { demoSignIn, plantPracticeSession, signInAs } from './helpers/session';
 import { assertionClaims, json, withStandIn } from './helpers/standin';
@@ -267,9 +267,34 @@ test.describe('helpers', () => {
 
   test('scopesDescribed holds only for scopes the consent screen puts into words', () => {
     expect(scopesDescribed(['forge.tasks'])).toBe(true);
-    expect(scopesDescribed([])).toBe(true);
+    expect(scopesDescribed([])).toBe(false);
+    expect(scopesDescribed(['forge.creator.read'])).toBe(true);
+    expect(scopesDescribed(['forge.tasks', 'forge.creator.read'])).toBe(true);
+    expect(scopesDescribed(['forge.creator.submit'])).toBe(true);
+    expect(scopesDescribed(['forge.tasks', 'forge.creator.read', 'forge.creator.submit'])).toBe(true);
     expect(scopesDescribed(['forge.tasks', 'forge.admin'])).toBe(false);
     expect(scopesDescribed(['FORGE.TASKS'])).toBe(false);
+  });
+
+  test('Studio read consent and existing grant labels reflect the effective scopes', () => {
+    const tasks = allowedActions(['forge.tasks']);
+    const creator = allowedActions(['forge.creator.read']);
+    expect(creator.join(' ')).toContain('private brief and signed manifest');
+    expect(creator.join(' ')).not.toContain('Claim and release tasks');
+    expect(tasks.join(' ')).not.toContain('private brief');
+    expect(allowedActions(['forge.tasks', 'forge.creator.read'])).toEqual([...tasks, ...creator]);
+    const sourcePermission = 'Read the contents of individual private text source files in that job';
+    expect(allowedActions(['forge.creator.submit'])).toContain(sourcePermission);
+    expect(creator).not.toContain(sourcePermission);
+    expect(tasks).not.toContain(sourcePermission);
+    const deletion = 'Delete an individual draft file if it still matches the version the app checked';
+    expect(allowedActions(['forge.creator.submit'])).toContain(deletion);
+    expect([...tasks, ...creator]).not.toContain(deletion);
+    expect(connectionAccess()).toBe('Contribute to FORGE tasks');
+    expect(connectionAccess(['forge.creator.read'])).toBe('Read Studio jobs on your property');
+    expect(connectionAccess(['forge.creator.submit'])).toBe('Read, edit or delete Studio draft files and submit for validation');
+    expect(connectionAccess(['unknown'])).toBe('Unrecognized permission');
+    expect(connectionAccess([])).toBe('No permissions');
   });
 
   test('the decision error page escapes everything it shows', () => {
@@ -473,7 +498,7 @@ const CALLBACK = `http://127.0.0.1:${DEMO_API_PORT}/callback`;
 const STATE = 'test-only-state';
 
 /** A consent URL (path and query) for `clientId`, as an agent's OAuth client would build it. */
-function consentUrl(baseURL: string | undefined, clientId: string): string {
+function consentUrl(baseURL: string | undefined, clientId: string, scope = 'forge.tasks'): string {
   const query = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
@@ -481,7 +506,7 @@ function consentUrl(baseURL: string | undefined, clientId: string): string {
     code_challenge: 'test-only-code-challenge-0123456789abcdefghijk',
     code_challenge_method: 'S256',
     state: STATE,
-    scope: 'forge.tasks',
+    scope,
     resource: `${baseURL ?? ''}/mcp`,
   });
   return `/oauth/authorize?${query.toString()}`;
@@ -632,6 +657,13 @@ function standInApi(request: Seen, crossSitePage?: string): Answer | undefined {
         return json(400, { error: 'invalid_scope', redirectTo: `${CALLBACK}?error=invalid_scope&state=${STATE}` });
       }
       if (clientId === 'switched-off') return json(404, { error: 'connector-disabled' });
+      if (clientId === 'studio-app') {
+        return json(200, { clientName: 'Studio Reader', redirectHost: '127.0.0.1', scopes: ['forge.creator.read'] });
+      }
+      if (clientId === 'studio-editor') {
+        const { scope } = JSON.parse(request.body) as { scope: string };
+        return json(200, { clientName: 'Studio Editor', redirectHost: '127.0.0.1', scopes: scope.split(' ') });
+      }
       if (clientId === 'greedy-app') {
         return json(200, { clientName: 'Greedy', redirectHost: '127.0.0.1', scopes: ['forge.tasks', 'forge.admin'] });
       }
@@ -676,6 +708,48 @@ const calls = (seen: Seen[], path: string): Seen[] => seen.filter((entry) => ent
 
 test.describe('with a stand-in API on the demo server’s API port', () => {
   test.describe.configure({ mode: 'serial', timeout: 60_000 });
+
+  test('creator consent lists the permitted property reads and approves only the permissions shown', async ({
+    page, context, baseURL,
+  }) => {
+    await signInAs(context, baseURL ?? '', REAL);
+    await withStandIn(standInApi, async (seen) => {
+      // The authorization server selected a subset of the permissions the client requested.
+      await page.goto(consentUrl(baseURL, 'studio-app', 'forge.tasks forge.creator.read'));
+      await expect(page.getByText('List Studio jobs for your verified property')).toBeVisible();
+      await expect(page.getByText('Read each job’s private brief and signed manifest, including its requirements')).toBeVisible();
+      await expect(page.getByText('Edit a Studio job or publish it to your property')).toBeVisible();
+      await expect(page.getByText('Claim and release tasks in your name')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Allow' }).click();
+      await expect(page.getByRole('heading', { name: 'Back at the agent' })).toBeVisible();
+      const [approval] = calls(seen, '/api/oauth/authorize/approve');
+      expect(JSON.parse(approval?.body ?? '{}').scope).toBe('forge.creator.read');
+    });
+  });
+
+  for (const scope of ['forge.creator.submit', 'forge.tasks forge.creator.read forge.creator.submit']) {
+    test(`creator submission requires a visible editing decision (${scope})`, async ({ page, context, baseURL }) => {
+      await signInAs(context, baseURL ?? '', REAL);
+      await withStandIn(standInApi, async (seen) => {
+        await page.goto(consentUrl(baseURL, 'studio-editor', scope));
+        await expect(page.getByText('Write or replace text source files in that job')).toBeVisible();
+        await expect(page.getByText('Seal a version, send it to Forge for validation and read its submission receipt')).toBeVisible();
+        await expect(page.getByText('Approve a release or publish it to your property')).toBeVisible();
+        const permissions = page.getByRole('list').filter({ hasText: 'Write or replace text source files in that job' });
+        await expect(permissions.getByText('Read the contents of individual private text source files in that job')).toBeVisible();
+        await expect(permissions.getByText('Delete an individual draft file if it still matches the version the app checked')).toBeVisible();
+        const combined = scope.includes('forge.creator.read');
+        await expect(page.getByText('List Studio jobs for your verified property')).toHaveCount(combined ? 1 : 0);
+        await expect(page.getByText('Claim and release tasks in your name')).toHaveCount(combined ? 1 : 0);
+        await expect(page.getByText('List your Studio jobs or read their private briefs and manifests')).toHaveCount(combined ? 0 : 1);
+        await expect(page.getByText('Edit a Studio job or publish it to your property')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Allow reading, editing and submission' }).click();
+        await expect(page.getByRole('heading', { name: 'Back at the agent' })).toBeVisible();
+        const [approval] = calls(seen, '/api/oauth/authorize/approve');
+        expect(JSON.parse(approval?.body ?? '{}').scope).toBe(scope);
+      });
+    });
+  }
 
   test('the consent screen names the app and where it sends you back, and Allow lands there', async ({
     page,

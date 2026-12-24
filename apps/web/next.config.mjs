@@ -58,6 +58,21 @@ function connectorApiBase(raw) {
   return `${url.origin}${path}`;
 }
 
+/** Only the staging connector gateway enables these job-specific loopback routes. */
+export function creatorRewrites(loopback) {
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(loopback ?? '') || !connectorApiBase(loopback)) return [];
+  const job = ':job([0-9a-f]{32})';
+  const paths = [
+    `/.well-known/oauth-protected-resource/creator/${job}/mcp`,
+    `/.well-known/oauth-authorization-server/creator/${job}`,
+    ...['mcp', 'oauth/register', 'oauth/token', 'oauth/revoke', 'consent/check', 'consent/approve',
+      'consent/deny', 'consent/grants', 'consent/disconnect/:grant([A-Za-z0-9_-]{1,80})'].map(s => `/creator/${job}/${s}`),
+  ];
+  return paths.map(source => ({
+    source, destination: loopback + source.replace(job, ':job').replace(':grant([A-Za-z0-9_-]{1,80})', ':grant'),
+  }));
+}
+
 /**
  * The connector rewrites for FORGE_API_URL `raw`, or none when it is unset or
  * not a usable http(s) URL. Next reads rewrites once, when `next dev` starts
@@ -203,6 +218,7 @@ const nextConfig = {
         'FORGE_API_URL is not an https URL (plain http only to localhost or 127.0.0.1) without credentials, query or fragment, so the FORGE connector paths (/mcp, /oauth/token, ...) are not proxied',
       );
     }
+    beforeFiles.push(...creatorRewrites(process.env.FORGE_STUDIO_CREATOR_GATEWAY));
     return { beforeFiles, afterFiles: [], fallback: [] };
   },
 

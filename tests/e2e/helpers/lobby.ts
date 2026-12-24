@@ -197,7 +197,8 @@ export type FlagName =
   | 'proposals'
   | 'house_spec'
   | 'lobby_avatars'
-  | 'upland_ledger';
+  | 'upland_ledger'
+  | 'creator_studio';
 
 /**
  * Serves a full, schema-valid flags payload in place of the API's: every
@@ -224,6 +225,7 @@ function allFlags(overrides: Partial<Record<FlagName, boolean>> = {}): Record<Fl
     house_spec: true,
     lobby_avatars: true,
     upland_ledger: true,
+    creator_studio: false,
     ...overrides,
   };
 }

@@ -135,6 +135,7 @@ export function TaskView({
   const [lease, setLease] = useState<Lease | null>(null);
   const [takenBy, setTakenBy] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
+  const pendingClaim = useRef<{ taskId: number; id: string } | null>(null);
   const [rails, setRails] = useState<RailList | null>(null);
   const [railsFailed, setRailsFailed] = useState(false);
   const [status, setStatus] = useState<BridgeStatus | null>(null);
@@ -152,6 +153,7 @@ export function TaskView({
   const lastStage = useRef<BridgeStage | null>(null);
 
   const holding = lease !== null;
+  const governed = detail?.viewerHoldsClaim !== undefined;
 
   const isMine = useCallback(
     (claimedBy: string): boolean =>
@@ -203,9 +205,11 @@ export function TaskView({
         setDetail(result.data);
         setTakenBy(null);
         if (card.status === 'claimed' && card.claimedBy !== undefined) {
-          if (!isMine(card.claimedBy)) {
+          if (!(result.data.viewerHoldsClaim ?? isMine(card.claimedBy))) {
+            setLease(null);
             setTakenBy(card.claimedBy);
           } else if (card.leaseEndsAt !== undefined) {
+            pendingClaim.current = null;
             // Already yours: a reload lands back on the agent step, not on a
             // Claim button that would only bounce.
             setLease({
@@ -332,7 +336,7 @@ export function TaskView({
             return;
           }
           const { holder } = result.data;
-          if (!result.degraded && (holder === undefined || !isMine(holder))) {
+          if (!result.degraded && (holder === undefined || (governed ? result.data.leaseId === undefined : !isMine(holder)))) {
             // Not yours any more: released (from another tab, say) or out of
             // time, or someone else's now. Back to "Take it on", and no
             // further polling: the agent sections go with the lease.
@@ -387,7 +391,7 @@ export function TaskView({
       }
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [holding, taskId, identified, isMine, refresh]);
+  }, [holding, taskId, identified, isMine, governed, refresh]);
 
   // Once a pull request exists, its checks.
   const wantsChecks = status !== null && (status.prUrl !== undefined || CHECKED_STAGES.has(status.stage));
@@ -419,9 +423,13 @@ export function TaskView({
   }, [lease]);
 
   const onClaim = useCallback(() => {
+    if (!demo && pendingClaim.current?.taskId !== taskId) {
+      pendingClaim.current = { taskId, id: crypto.randomUUID() };
+    }
     setClaiming(true);
-    void claimTask(taskId)
+    void claimTask(taskId, pendingClaim.current?.id)
       .then((result) => {
+        pendingClaim.current = null;
         focusHandoff.current = true;
         setLease({ leaseId: result.data.leaseId, leaseEndsAt: result.data.leaseEndsAt, leaseHours: result.data.leaseHours, practice: result.degraded });
         setTakenBy(null);
@@ -434,6 +442,7 @@ export function TaskView({
         );
       })
       .catch((error: unknown) => {
+        if (!mayHaveHappened(error)) pendingClaim.current = null;
         if (error instanceof ConflictError && error.code === 'already_claimed') {
           setTakenBy(error.claimedBy ?? 'Someone else');
           toast.push(describeClaimError('already_claimed'), 'warn');
@@ -454,7 +463,7 @@ export function TaskView({
       .finally(() => {
         setClaiming(false);
       });
-  }, [taskId, toast]);
+  }, [demo, taskId, toast]);
 
   const onRelease = useCallback(async (): Promise<boolean> => {
     try {

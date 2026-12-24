@@ -981,5 +981,5 @@ def test_the_real_tools_answer_through_the_connector(
         assert me["result"]["isError"] is False, me
         assert USER[1] in me["result"]["content"][0]["text"]
         listed = rpc(client, access, "tools/call", {"name": "list_tasks", "arguments": {}}).json()
-        assert "result" in listed, listed
+        assert listed["result"]["isError"] is False, listed
     mcp_server._bridge_registry.cache_clear()

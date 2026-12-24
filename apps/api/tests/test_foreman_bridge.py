@@ -132,10 +132,15 @@ def test_browser_connector_and_external_claims_share_one_generation(
 ) -> None:
     headers = auth_headers(USER.sub, USER.login)
     claim = client.post("/api/bridge/claim", headers=headers, json={
-        "taskId": 81, "githubUserId": OTHER.sub, "repository": "someone/else",
+        "taskId": 81, "operationId": "browser-click-1",
+        "githubUserId": OTHER.sub, "repository": "someone/else",
     })
     assert claim.status_code == 200, claim.text
     assert claim.json()["claimedBy"] == USER.login
+    assert live.calls[-1] == {
+        "action": "claim", "repository": UPSTREAM_REPO, "issue": 81,
+        "githubUserId": USER.sub, "operationId": "browser-click-1",
+    }
     receipt = claim.json()["leaseId"]
     tools = svc.Bridge.for_tools(svc.get_lease_store().db)
     assert tools.claim(USER, 81).leaseId == receipt
@@ -143,6 +148,11 @@ def test_browser_connector_and_external_claims_share_one_generation(
     assert tools.held_by(USER)[0].task_id == 81
     assert tools.status(81, USER).leaseId == receipt
     assert tools.status(81, OTHER).leaseId is None
+    detail = "/api/bridge/tasks/81"
+    assert client.get(detail, headers=auth_headers(USER.sub, "old-name")).json()["viewerHoldsClaim"]
+    assert not client.get(
+        detail, headers=auth_headers(OTHER.sub, USER.login)
+    ).json()["viewerHoldsClaim"]
     with pytest.raises(ApiError, match="claim_conflict"):
         tools.claim(OTHER, 81)
     with pytest.raises(ApiError, match="not_holder"):
@@ -206,6 +216,8 @@ def test_legacy_merged_claim_keeps_its_credit_and_history_without_write_access(
     ("cooldown-active — until tomorrow", "foreman_cooldown"),
     ("tier-review-pending — user-facing details", "tier_review_pending"),
     ("unrecognized arbitrary upstream content", "claim_denied"),
+    ("acceptance-tests-missing", "acceptance_tests_missing"),
+    ("acceptance-check-unavailable", "acceptance_check_unavailable"),
 ])
 def test_only_known_policy_reasons_are_exposed(reason: str, code: str) -> None:
     assert foreman.denial(reason) == code

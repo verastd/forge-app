@@ -41,6 +41,7 @@ describe('parseFlags', () => {
         house_spec: true,
         lobby_avatars: true,
         upland_ledger: true,
+        creator_studio: false,
       }),
     ).toEqual({
       csv_export: false,
@@ -54,6 +55,7 @@ describe('parseFlags', () => {
       house_spec: true,
       lobby_avatars: true,
       upland_ledger: true,
+      creator_studio: false,
     });
   });
 
@@ -70,6 +72,7 @@ describe('parseFlags', () => {
       house_spec: DEFAULT_FLAGS.house_spec,
       lobby_avatars: DEFAULT_FLAGS.lobby_avatars,
       upland_ledger: DEFAULT_FLAGS.upland_ledger,
+      creator_studio: false,
     });
   });
 
@@ -90,6 +93,7 @@ describe('parseFlags', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     });
   });
 
@@ -107,6 +111,7 @@ describe('parseFlags', () => {
         house_spec: false,
         lobby_avatars: false,
         upland_ledger: false,
+        creator_studio: false,
         unknown_flag: true,
       }),
     ).toEqual({
@@ -121,6 +126,7 @@ describe('parseFlags', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     });
   });
 
@@ -137,6 +143,7 @@ describe('parseFlags', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     });
   });
 
@@ -240,6 +247,7 @@ describe('isEnabled', () => {
       house_spec: false,
       lobby_avatars: false,
       upland_ledger: false,
+      creator_studio: false,
     };
     expect(isEnabled(flags, 'csv_export')).toBe(true);
     expect(isEnabled(flags, 'contribute_bridge')).toBe(false);
@@ -288,6 +296,7 @@ describe('loadFlags precedence', () => {
         house_spec: false,
         lobby_avatars: false,
         upland_ledger: false,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -314,6 +323,7 @@ describe('loadFlags precedence', () => {
         house_spec: DEFAULT_FLAGS.house_spec,
         lobby_avatars: DEFAULT_FLAGS.lobby_avatars,
         upland_ledger: DEFAULT_FLAGS.upland_ledger,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -343,6 +353,7 @@ describe('loadFlags precedence', () => {
         house_spec: true,
         lobby_avatars: true,
         upland_ledger: true,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -376,6 +387,7 @@ describe('loadFlags precedence', () => {
         house_spec: false,
         lobby_avatars: false,
         upland_ledger: false,
+        creator_studio: false,
       });
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -403,6 +415,7 @@ describe('loadFlags precedence', () => {
       house_spec: true,
       lobby_avatars: true,
       upland_ledger: true,
+      creator_studio: false,
     });
   });
 
@@ -424,6 +437,7 @@ describe('loadFlags precedence', () => {
         house_spec: false,
         lobby_avatars: false,
         upland_ledger: false,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -468,6 +482,7 @@ describe('loadFlags precedence', () => {
         house_spec: false,
         lobby_avatars: false,
         upland_ledger: false,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -497,6 +512,7 @@ describe('loadFlags precedence', () => {
         house_spec: DEFAULT_FLAGS.house_spec,
         lobby_avatars: DEFAULT_FLAGS.lobby_avatars,
         upland_ledger: DEFAULT_FLAGS.upland_ledger,
+        creator_studio: false,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -528,6 +544,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -555,6 +572,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -579,6 +597,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -604,6 +623,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -636,6 +656,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -659,6 +680,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -685,6 +707,7 @@ describe('loadFlags precedence', () => {
           house_spec: false,
           lobby_avatars: false,
           upland_ledger: false,
+          creator_studio: false,
         });
       } finally {
         await rm(dir, { recursive: true, force: true });

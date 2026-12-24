@@ -125,7 +125,7 @@ def brief(
 
 @_gated.post("/claim", response_model=ClaimResponse, response_model_exclude_none=True)
 def claim(request: ClaimRequest, bridge: BridgeDep, user: User) -> ClaimResponse:
-    return bridge.claim(user, request.taskId)
+    return bridge.claim(user, request.taskId, request.operationId)
 
 
 @_gated.post("/release/{task_id}", response_model=BridgeStatus, response_model_exclude_none=True)

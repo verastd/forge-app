@@ -314,6 +314,11 @@ def _tools_call(params: dict[str, Any], session: Session) -> dict[str, Any]:
         arguments = {}
     if not isinstance(arguments, dict):
         raise RpcError(INVALID_PARAMS, "params.arguments must be an object")
+    if (
+        session.context.job_id
+        and arguments.get("jobId", session.context.job_id) != session.context.job_id
+    ):
+        return _tool_error("This connection is limited to the Studio job selected at consent.")
     problem = argument_problem(tool.input_schema, arguments)
     if problem is not None:
         # MCP: input validation errors are tool results, so the model can correct itself.

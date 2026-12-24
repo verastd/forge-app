@@ -17,6 +17,8 @@ import type { ApiIdentity } from '@forge/auth';
 import { AuthorizeCheckSchema, AuthorizeDecisionSchema, AuthorizeErrorSchema } from '@forge/shared';
 import type { AuthorizeCheck, AuthorizeParams } from '@forge/shared';
 
+import { creatorJob } from '../../../lib/creator-connection';
+import { creatorRequest } from '../../../lib/creator-consent';
 import { apiAssertionSecret, apiUrl } from '../../../lib/auth/config';
 import { clientRedirect } from './oauth-request';
 
@@ -31,6 +33,7 @@ export type ConsentFailure =
   | { kind: 'invalid'; description?: string }
   /** The `mcp_connector` flag is off (404 `connector-disabled`). */
   | { kind: 'off' }
+  | { kind: 'owner' }
   /** Anything else: the API down or misconfigured (503 `connector_unavailable`), slow, or answering something unexpected. */
   | { kind: 'unavailable' };
 
@@ -78,20 +81,26 @@ async function readText(response: Response, limit: number): Promise<string | nul
  * POST `params` as JSON to the API, or null if it could not be reached in
  * time, or there is no https API to send it to (`apiUrl`).
  */
-async function post(path: string, params: AuthorizeParams, authorization?: string): Promise<ApiAnswer | null> {
-  const base = apiUrl();
-  if (base === null) return null;
-  const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
-  if (authorization !== undefined) headers.authorization = authorization;
+async function post(path: string, params: AuthorizeParams, identity?: ApiIdentity): Promise<ApiAnswer | null> {
   try {
-    const response = await fetch(`${base}${path}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const job = creatorJob(params.resource);
+    let response: Response | null;
+    if (job) {
+      if (!identity) return null;
+      response = await creatorRequest(job, path.split('/').at(-1) ?? '', identity, JSON.stringify(params));
+      if (!response) return null;
+    } else {
+      const base = apiUrl();
+      if (base === null) return null;
+      const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
+      if (identity && !path.endsWith('/check')) {
+        const secret = apiAssertionSecret();
+        if (!secret) return null;
+        headers.authorization = 'Bearer ' + await mintApiAssertion({ sub: identity.sub, login: identity.login }, secret);
+      }
+      response = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(params),
+        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    }
     const text = await readText(response, MAX_RESPONSE_BYTES);
     let body: unknown;
     try {
@@ -110,6 +119,8 @@ async function post(path: string, params: AuthorizeParams, authorization?: strin
 function failure(answer: ApiAnswer | null): ConsentFailure {
   if (answer === null) return { kind: 'unavailable' };
   const { status, body } = answer;
+  if ((status === 404 || status === 403) && typeof body === 'object' && body !== null && 'error' in body
+    && ['not_found', 'entitlement_revoked', 'entitlement_expired'].includes(String(body.error))) return { kind: 'owner' };
   if (status === 404) {
     const error = AuthorizeErrorSchema.safeParse(body);
     return error.success && error.data.error === 'connector-disabled' ? { kind: 'off' } : { kind: 'unavailable' };
@@ -130,8 +141,8 @@ function failure(answer: ApiAnswer | null): ConsentFailure {
  * visitor a way back to the client with the error (`return`); one without
  * stays here.
  */
-export async function checkAuthorization(params: AuthorizeParams): Promise<CheckOutcome> {
-  const answer = await post('/api/oauth/authorize/check', params);
+export async function checkAuthorization(params: AuthorizeParams, identity?: ApiIdentity): Promise<CheckOutcome> {
+  const answer = await post('/api/oauth/authorize/check', params, identity);
   if (answer?.status === 200) {
     const check = AuthorizeCheckSchema.safeParse(answer.body);
     return check.success ? { kind: 'consent', check: check.data } : { kind: 'unavailable' };
@@ -159,17 +170,8 @@ export async function recordDecision(
   params: AuthorizeParams,
   identity: ApiIdentity,
 ): Promise<DecisionOutcome> {
-  const secret = apiAssertionSecret();
-  if (secret === null) return { kind: 'unavailable' };
-  let assertion: string;
-  try {
-    assertion = await mintApiAssertion({ sub: identity.sub, login: identity.login }, secret);
-  } catch {
-    // Not a GitHub identity: the practice account, which callers refuse before this.
-    return { kind: 'unavailable' };
-  }
   const path = decision === 'allow' ? '/api/oauth/authorize/approve' : '/api/oauth/authorize/deny';
-  const answer = await post(path, params, `Bearer ${assertion}`);
+  const answer = await post(path, params, identity);
   if (answer?.status === 200) {
     const result = AuthorizeDecisionSchema.safeParse(answer.body);
     const to = result.success ? clientRedirect(result.data.redirectTo) : null;

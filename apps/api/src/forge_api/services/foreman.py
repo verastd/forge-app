@@ -75,6 +75,7 @@ def denial(reason: object) -> str:
         return "claim_denied"
     if reason in (
         "beta-invitation-required", "direct-assignment-incomplete", "direct-assignment-other",
+        "acceptance-tests-missing", "acceptance-check-unavailable",
     ):
         return reason.replace("-", "_")
     for tier in ("T1", "T2", "T3"):
@@ -97,6 +98,7 @@ def request(
     issue: int,
     member: Identity | None = None,
     expected: int | None = None,
+    operation_id: str | None = None,
 ) -> AuthorityLease | None:
     if member is not None and not member.github:
         raise ApiError(403, {"error": "github_required"})
@@ -106,6 +108,8 @@ def request(
         body["githubUserId"] = member.sub
     if expected is not None:
         body["expectedLeaseId"] = expected
+    if operation_id is not None:
+        body["operationId"] = operation_id
     try:
         response = bounded_send(client, OutboundCall(
             "POST", url, {"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"},

@@ -222,6 +222,8 @@ def _explain(exc: ApiError, task_id: int | None, login: str) -> ToolError:
         "beta_invitation_required": "This GitHub account needs a beta invitation.",
         "direct_assignment_other": "This task is reserved for its named GitHub assignee.",
         "direct_assignment_incomplete": "A maintainer needs to name one GitHub assignee.",
+        "acceptance_tests_missing": "The spec author must add acceptance tests before claims open.",
+        "acceptance_check_unavailable": "Foreman could not check the tests. Try again shortly.",
         "claim_denied": "Foreman declined the claim under this repository's contribution rules.",
         "claim_reconciliation_required": "A maintainer must reconcile a previous claim first.",
         "pull_link_pending": "Foreman has not linked this pull request to the claim yet.",

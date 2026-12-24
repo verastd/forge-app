@@ -25,6 +25,7 @@ export const NOTICES = {
     title: 'The FORGE connector is switched off right now.',
     message: 'Nothing was connected. Please try again later.',
   },
+  owner: { title: "This account cannot open that Studio job", message: "Return to Studio with the account linked to the property, then connect Claude from that job." },
   unavailable: {
     title: 'FORGE can’t connect agents right now',
     message: 'Nothing was connected. Please try again in a few minutes.',
@@ -65,15 +66,6 @@ export function cantGoAhead(why: string): string {
   const reason = why.replace(/[\s.]+$/u, '');
   return reason === '' ? `${CANT_GO_AHEAD}.` : `${CANT_GO_AHEAD}: ${reason}.`;
 }
-
-/** What a connected agent may do (scope `forge.tasks`), in the words the consent screen uses. */
-export const CAN = [
-  'See FORGE tasks',
-  'Claim and release tasks in your name',
-  'Report progress',
-  'Read your pull request’s check results',
-  'Submit your pull request link',
-] as const;
 
 /** What it may not, whatever it asks. */
 export const CANNOT = [

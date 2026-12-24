@@ -28,6 +28,7 @@ export const FLAG_NAMES = [
   'house_spec',
   'lobby_avatars',
   'upland_ledger',
+  'creator_studio',
 ] as const;
 export type FlagName = (typeof FLAG_NAMES)[number];
 
@@ -56,6 +57,7 @@ export const FlagConfigSchema = z.object({
    * forwards an allowlist of reads (and the analytics query) to the ledger behind it.
    */
   upland_ledger: z.boolean(),
+  creator_studio: z.boolean(),
 });
 export type FlagConfig = z.infer<typeof FlagConfigSchema>;
 
@@ -235,6 +237,8 @@ export const TaskDetailSchema = z.object({
    * can't tell (no copy yet, GitHub unreachable) and for everyone else.
    */
   canSendForReview: z.boolean().optional(),
+  /** Foreman-backed tasks identify the holder by verified account ID. */
+  viewerHoldsClaim: z.boolean().optional(),
 });
 export type TaskDetail = z.infer<typeof TaskDetailSchema>;
 
@@ -363,6 +367,7 @@ export type DispatchResult = z.infer<typeof DispatchResultSchema>;
 
 export const ClaimRequestSchema = z.object({
   taskId: z.number().int(),
+  operationId: characters(1, 128).optional(),
 });
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 
@@ -519,6 +524,8 @@ export type SavedCredentialList = z.infer<typeof SavedCredentialListSchema>;
 
 export const ConnectedAgentSchema = z.object({
   id: z.string(),
+  /** Older connector APIs returned task grants without this field. */
+  scopes: z.array(z.string()).optional(),
   /** Self-declared by the client: untrusted, render as text. */
   clientName: z.string(),
   redirectHost: z.string(),

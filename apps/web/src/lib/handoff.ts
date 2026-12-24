@@ -236,6 +236,10 @@ function common(code: string): string | null {
       return 'This task is reserved for its named GitHub assignee.';
     case 'direct_assignment_incomplete':
       return 'A maintainer needs to name one GitHub assignee for this task.';
+    case 'acceptance_tests_missing':
+      return 'The spec author needs to add the acceptance tests before you can claim this task.';
+    case 'acceptance_check_unavailable':
+      return 'Foreman could not check the acceptance tests. Try again shortly.';
     case 'claim_denied':
       return 'Foreman declined this action under the repository’s contribution rules.';
     case 'claim_conflict':

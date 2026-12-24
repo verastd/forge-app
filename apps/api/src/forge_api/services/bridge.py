@@ -1722,6 +1722,7 @@ class Bridge:
     def confirmed_lease(
         self, task_id: int, action: Literal["status", "claim", "release"] = "status",
         member: Identity | None = None, expected: int | None = None,
+        operation_id: str | None = None,
     ) -> Lease | None:
         current = self.store.latest(task_id)
         if not self.governed:
@@ -1732,7 +1733,7 @@ class Bridge:
                 and self.store.foreman_id(current) is None):
             code = "already_shipped" if current.merged else "claim_reconciliation_required"
             raise ApiError(409, {"error": code})
-        remote = foreman.request(self.repo_client, action, task_id, member, expected)
+        remote = foreman.request(self.repo_client, action, task_id, member, expected, operation_id)
         if (remote is None and current is not None and current.pr_number is not None
                 and current.released_at is None and not current.merged):
             # On completion Foreman retires the lease. Only its previously linked pull
@@ -1929,7 +1930,6 @@ class Bridge:
         lease = self.confirmed_lease(task.id)
         holder = (
             identity is not None
-            and copy is not None
             and lease is not None
             and lease.holder_sub == identity.sub
             and lease.is_active(self.store.now())
@@ -1941,6 +1941,7 @@ class Bridge:
             acceptanceCriteria=list(task.acceptanceCriteria),
             branch=branch,
             brief=self.brief_for(task, identity),
+            viewerHoldsClaim=holder if self.governed else None,
             # Phase 7: the holder's copy, and whether there is something to send for review.
             copy=(
                 RepoCopy(fullName=copy.full_name, syncedAt=iso(copy.synced_at))
@@ -1969,11 +1970,13 @@ class Bridge:
 
     # claim and release
 
-    def claim(self, identity: Identity, task_id: int) -> ClaimResponse:
+    def claim(
+        self, identity: Identity, task_id: int, operation_id: str | None = None
+    ) -> ClaimResponse:
         """Claim → lease countdown. Mirrors the `/claim` comment path (PRD I.2)."""
         task = self.task(task_id)
         if self.governed:
-            lease = self.confirmed_lease(task.id, "claim", identity)
+            lease = self.confirmed_lease(task.id, "claim", identity, operation_id=operation_id)
             if lease is None or lease.released_at is not None or lease.holder_sub != identity.sub:
                 raise foreman.unavailable()
             return ClaimResponse(

@@ -122,6 +122,47 @@ function href(page: Page, name: string): Promise<string | null> {
 }
 
 test.describe('claiming, on the live build', () => {
+  test('retries a pending browser claim with its original operation ID and recognizes the GitHub holder after a rename', async ({
+    page, context, baseURL,
+  }) => {
+    await signInAs(context, baseURL ?? '', IDENTITY);
+    await serviceDown(page);
+    await openBridge(page);
+    let claimed = false;
+    const ids: string[] = [];
+    const renamed = { ...MINE, claimedBy: 'renamed-account' };
+    await page.route('**/bff/bridge/tasks/1', route => route.fulfill({
+      json: { ...detail(claimed ? renamed : TASK), viewerHoldsClaim: claimed },
+    }));
+    await serve(page, '**/bff/bridge/rails', rails());
+    await serve(page, '**/bff/bridge/status/1', status({ holder: renamed.claimedBy, leaseId: 5 }));
+    await page.route('**/bff/bridge/claim', async route => {
+      ids.push(route.request().postDataJSON().operationId);
+      if (ids.length === 1) {
+        await route.fulfill({ status: 503, json: { error: 'authority_unavailable' } });
+        return;
+      }
+      claimed = true;
+      await route.fulfill({ json: { ...CLAIM, claimedBy: renamed.claimedBy, leaseId: 5 } });
+    });
+    await page.goto('/contribute/task/1');
+    const button = page.getByRole('button', { name: 'Claim this' });
+    await button.click();
+    await expect(page.getByText(/may have gone through/)).toBeVisible();
+    await button.click();
+    const handoff = page.getByRole('heading', { name: 'Your agent', exact: true });
+    await expect(handoff).toBeVisible();
+    expect(ids[0]).toBeTruthy();
+    expect(ids).toEqual([ids[0], ids[0]]);
+    await page.reload();
+    await expect(handoff).toBeVisible();
+    // A different account with the holder's displayed login cannot resume it.
+    await serve(page, '**/bff/bridge/tasks/1', { ...detail(MINE), viewerHoldsClaim: false });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: TASK.civilianSummary })).toBeVisible();
+    await expect(handoff).toHaveCount(0);
+  });
+
   test('signed out, the task reads from the API and the claim is "Sign in to claim"', async ({ page }) => {
     await serviceDown(page);
     await openBridge(page);
@@ -225,6 +266,18 @@ test.describe('claiming, on the live build', () => {
     await openBridge(page);
     await serve(page, '**/bff/bridge/tasks/1', detail());
     const answers: Array<[number, unknown, Record<string, string>, string]> = [
+      [
+        403,
+        { error: 'acceptance_tests_missing' },
+        {},
+        'The spec author needs to add the acceptance tests before you can claim this task.',
+      ],
+      [
+        403,
+        { error: 'acceptance_check_unavailable' },
+        {},
+        'Foreman could not check the acceptance tests. Try again shortly.',
+      ],
       [403, { error: 'tier_too_low', tierFloor: 'T2' }, {}, 'This task needs a contributor tier above T0; it opens up as you ship work.'],
       [
         409,
@@ -1377,25 +1430,16 @@ test.describe('/me: your agent keys and connected agents', () => {
     await page.route('**/bff/bridge/me/keys/jules', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ credentials: [], vault: true }) }),
     );
-    await page.route('**/bff/oauth/grants', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          agents: [
-            {
-              id: 'grant_1',
-              clientName: 'Claude \u202Eevil',
-              redirectHost: 'claude.ai',
-              connectedAt: '2026-09-29T10:00:00Z',
-            },
-          ],
-        }),
-      }),
-    );
-    await page.route('**/bff/oauth/grants/grant_1', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ agents: [] }) }),
-    );
+    const legacyGrant = {
+      id: 'grant_1',
+      clientName: 'Claude \u202Eevil',
+      redirectHost: 'claude.ai',
+      connectedAt: '2026-09-29T10:00:00Z',
+    };
+    const readGrant = { ...legacyGrant, id: 'grant_read', clientName: 'Studio reader', scopes: ['forge.creator.read'] };
+    await serve(page, '**/bff/oauth/grants', { agents: [legacyGrant, readGrant] });
+    await serve(page, '**/bff/oauth/grants/grant_1', { agents: [readGrant] });
+    await serve(page, '**/bff/oauth/grants/grant_read', { agents: [] });
     await page.goto('/me');
 
     const keys = page.getByRole('region', { name: 'Your agent keys' });
@@ -1408,9 +1452,14 @@ test.describe('/me: your agent keys and connected agents', () => {
 
     const agents = page.getByRole('region', { name: 'Connected agents' });
     await expect(agents.getByText('Claude evil')).toBeVisible();
-    await expect(agents.getByText(/Sends you back to claude\.ai · connected/)).toBeVisible();
+    const tasks = agents.getByRole('listitem').filter({ hasText: 'Claude evil' });
+    await expect(tasks.getByText(/Sends you back to claude\.ai · connected/)).toBeVisible();
+    await expect(tasks.getByText('Contribute to FORGE tasks')).toBeVisible();
+    const reader = agents.getByRole('listitem').filter({ hasText: 'Studio reader' });
+    await expect(reader.getByText('Read Studio jobs on your property')).toBeVisible();
     await agents.getByRole('button', { name: 'Disconnect Claude evil' }).click();
     await expect(agents.getByText('Disconnected Claude evil. It can no longer reach FORGE as you.')).toBeVisible();
+    await agents.getByRole('button', { name: 'Disconnect Studio reader' }).click();
     await expect(agents.getByRole('link', { name: 'Connect your agent to FORGE' })).toHaveAttribute('href', '/connect');
   });
 
