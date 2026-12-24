@@ -75,6 +75,7 @@ def denial(reason: object) -> str:
         return "claim_denied"
     if reason in (
         "beta-invitation-required", "direct-assignment-incomplete", "direct-assignment-other",
+        "acceptance-tests-missing", "acceptance-check-unavailable",
     ):
         return reason.replace("-", "_")
     for tier in ("T1", "T2", "T3"):

@@ -216,6 +216,8 @@ def test_legacy_merged_claim_keeps_its_credit_and_history_without_write_access(
     ("cooldown-active — until tomorrow", "foreman_cooldown"),
     ("tier-review-pending — user-facing details", "tier_review_pending"),
     ("unrecognized arbitrary upstream content", "claim_denied"),
+    ("acceptance-tests-missing", "acceptance_tests_missing"),
+    ("acceptance-check-unavailable", "acceptance_check_unavailable"),
 ])
 def test_only_known_policy_reasons_are_exposed(reason: str, code: str) -> None:
     assert foreman.denial(reason) == code
