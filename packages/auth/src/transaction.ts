@@ -24,11 +24,13 @@
 import { TRANSACTION_TTL_SECONDS } from './cookies.js';
 import { AuthError } from './errors.js';
 import { safeNext } from './redirect.js';
+import { isSupabaseProvider } from './supabase.js';
+import type { SupabaseProvider } from './supabase.js';
 import { openToken, readTimes, sealToken } from './session.js';
 import type { TimeOptions } from './session.js';
 
 const TRANSACTION_INFO = 'forge-oauth-tx-v1';
-const TRANSACTION_KEYS = new Set(['state', 'verifier', 'next', 'purpose', 'taskId', 'rail', 'action', 'iat', 'exp']);
+const TRANSACTION_KEYS = new Set(['state', 'verifier', 'next', 'purpose', 'taskId', 'rail', 'action', 'provider', 'iat', 'exp']);
 
 /** What `randomToken(32)` makes, as `state` and the PKCE verifier both are: 43 base64url characters. */
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -65,6 +67,7 @@ export type SignInAttempt = {
   taskId?: undefined;
   rail?: undefined;
   action?: undefined;
+  provider?: undefined;
 };
 
 /** One sign-in attempt with Google. Only Google's callback takes it. */
@@ -76,6 +79,7 @@ export type GoogleAttempt = {
   taskId?: undefined;
   rail?: undefined;
   action?: undefined;
+  provider?: undefined;
 };
 
 /** One sign-in attempt through Supabase (GitHub or Discord). Only the Supabase callback takes it. */
@@ -84,6 +88,8 @@ export type SupabaseAttempt = {
   verifier: string;
   next: string;
   purpose: 'supabase';
+  /** The way in the member chose: the callback signs them in with that identity and no other. */
+  provider: SupabaseProvider;
   taskId?: undefined;
   rail?: undefined;
   action?: undefined;
@@ -100,6 +106,7 @@ export type AgentAttempt = {
   /** The rail to start, e.g. `copilot`. */
   rail: string;
   action?: undefined;
+  provider?: undefined;
 };
 
 /**
@@ -116,6 +123,7 @@ export type RepoAttempt = {
   /** What the token may be spent on. */
   action: RepoAction;
   rail?: undefined;
+  provider?: undefined;
 };
 
 /** What callers seal. `sealTransaction` adds `iat` and `exp`. */
@@ -133,18 +141,20 @@ const isRail = (value: unknown): value is string => typeof value === 'string' &&
 /** The attempt's fields of `value`, or null unless every one is valid. Any other key is dropped. */
 function readAttempt(value: unknown): TransactionInput | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { state, verifier, next, purpose, taskId, rail, action } = value as Record<string, unknown>;
+  const { state, verifier, next, purpose, taskId, rail, action, provider } = value as Record<string, unknown>;
   // `next` must already be what `safeNext` makes of it.
   if (!isToken(state) || !isToken(verifier) || typeof next !== 'string' || safeNext(next) !== next) {
     return null;
   }
+  if (purpose === 'supabase' && taskId === undefined && rail === undefined && action === undefined) {
+    return isSupabaseProvider(provider) ? { state, verifier, next, purpose, provider } : null;
+  }
+  // Only a Supabase attempt names a provider.
+  if (provider !== undefined) return null;
   if (purpose === undefined && taskId === undefined && rail === undefined && action === undefined) {
     return { state, verifier, next };
   }
   if (purpose === 'google' && taskId === undefined && rail === undefined && action === undefined) {
-    return { state, verifier, next, purpose };
-  }
-  if (purpose === 'supabase' && taskId === undefined && rail === undefined && action === undefined) {
     return { state, verifier, next, purpose };
   }
   if (purpose === 'agent' && isTaskId(taskId) && isRail(rail) && action === undefined) {

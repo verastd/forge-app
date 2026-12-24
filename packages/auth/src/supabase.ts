@@ -96,6 +96,8 @@ export function supabaseAuthorizeUrl({ url, provider, redirectTo, codeChallenge 
 export interface SupabaseExchangeParams extends SupabaseConfig {
   code: string;
   codeVerifier: string;
+  /** The provider the member chose on FORGE's sign-in page. */
+  provider: SupabaseProvider;
   fetchImpl?: FetchLike;
 }
 
@@ -107,16 +109,17 @@ export interface SupabaseExchangeParams extends SupabaseConfig {
  * @throws AuthError `supabase_exchange_failed` for anything but a 2xx JSON
  *   object with an access token and a user (Supabase's own error text is
  *   never echoed).
- * @throws AuthError `supabase_user_failed` when the user has no GitHub or
- *   Discord identity FORGE can read.
- * @throws AuthError `supabase_email_unverified` when the only identity is a
- *   Discord one whose email is unverified.
+ * @throws AuthError `supabase_user_failed` when the user has no identity
+ *   FORGE can read for the provider they chose.
+ * @throws AuthError `supabase_email_unverified` when they chose Discord and
+ *   its email is unverified.
  */
 export async function exchangeSupabaseCode({
   url,
   anonKey,
   code,
   codeVerifier,
+  provider,
   fetchImpl = globalThis.fetch,
 }: SupabaseExchangeParams): Promise<SupabaseMember> {
   if (!code || !codeVerifier) throw new AuthError('supabase_exchange_failed');
@@ -135,7 +138,7 @@ export async function exchangeSupabaseCode({
     throw new AuthError('supabase_exchange_failed');
   }
   try {
-    return memberFromSupabaseUser(user);
+    return memberFromSupabaseUser(user, provider);
   } finally {
     await signOutSupabase(url, anonKey, accessToken, fetchImpl);
   }
@@ -216,29 +219,29 @@ function discordMember(data: Record<string, unknown>): SupabaseMember | null {
 }
 
 /**
- * The member a Supabase user signs in as: their GitHub identity if they have
- * one, otherwise their Discord identity.
+ * The member a Supabase user signs in as: the identity of the provider they
+ * chose, and no other. One Supabase user can link several accounts (Discord,
+ * an old GitHub account, Google), so "Continue with Discord" must never sign
+ * someone in as whatever GitHub account happens to be linked.
  *
  * @throws AuthError `supabase_user_failed` or `supabase_email_unverified`.
  */
-export function memberFromSupabaseUser(user: unknown): SupabaseMember {
+export function memberFromSupabaseUser(user: unknown, chosen: SupabaseProvider): SupabaseMember {
   const identities = (user as { identities?: unknown }).identities;
   const list: Identity[] = Array.isArray(identities) ? (identities as Identity[]) : [];
   let unverified = false;
-  for (const provider of SUPABASE_PROVIDERS) {
-    for (const identity of list) {
-      if (identity.provider !== provider) continue;
-      const data = identity.identity_data;
-      if (typeof data !== 'object' || data === null) continue;
-      const record = data as Record<string, unknown>;
-      // GitHub's own sign-in never asks about email, so neither does this one.
-      if (provider === 'discord' && record.email_verified === false) {
-        unverified = true;
-        continue;
-      }
-      const member = provider === 'github' ? githubMember(record) : discordMember(record);
-      if (member !== null) return member;
+  for (const identity of list) {
+    if (identity.provider !== chosen) continue;
+    const data = identity.identity_data;
+    if (typeof data !== 'object' || data === null) continue;
+    const record = data as Record<string, unknown>;
+    // GitHub's own sign-in never asks about email, so neither does this one.
+    if (chosen === 'discord' && record.email_verified === false) {
+      unverified = true;
+      continue;
     }
+    const member = chosen === 'github' ? githubMember(record) : discordMember(record);
+    if (member !== null) return member;
   }
   throw new AuthError(unverified ? 'supabase_email_unverified' : 'supabase_user_failed');
 }

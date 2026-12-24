@@ -956,7 +956,14 @@ def test_the_real_tools_answer_through_the_connector(
     monkeypatch: pytest.MonkeyPatch, auth_headers: AuthHeaders, assertion_secret: str
 ) -> None:
     pytest.importorskip("forge_api.services.bridge_mcp")
+    from forge_api.services import bridge as bridge_service
+
+    from .bridge_helpers import TEST_TASKS
+
     use_connector(monkeypatch)
+    # The board from the fixture, not the live upstream: a real claimed issue there would
+    # send this test to Foreman, and the suite must pass with no network.
+    monkeypatch.setattr(bridge_service, "_source", bridge_service.FixtureTaskSource(TEST_TASKS))
     mcp_server._bridge_registry.cache_clear()
     with TestClient(app) as client:
         connection = connect(client, auth_headers(*USER))

@@ -30,7 +30,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const prod = isProduction();
   (await cookies()).set(
     COOKIE.transaction(prod),
-    await sealTransaction({ state: randomToken(), verifier, next, purpose: 'supabase' }, keys.seal),
+    await sealTransaction({ state: randomToken(), verifier, next, purpose: 'supabase', provider }, keys.seal),
     cookieOptions('transaction', prod),
   );
 

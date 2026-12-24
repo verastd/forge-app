@@ -40,7 +40,7 @@ export async function GET(request: NextRequest): Promise<Response> {
 
   let member: SupabaseMember;
   try {
-    member = await exchangeSupabaseCode({ url: config.url, anonKey: config.anonKey, code, codeVerifier: tx.verifier });
+    member = await exchangeSupabaseCode({ url: config.url, anonKey: config.anonKey, code, codeVerifier: tx.verifier, provider: tx.provider });
     await setSessionCookie({ sub: member.sub, login: member.login, name: member.name, avatarUrl: member.avatarUrl, demo: false });
   } catch (error) {
     // The code only: messages and requests could carry the code or a token.

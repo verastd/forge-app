@@ -125,7 +125,7 @@ describe('supabaseAuthorizeUrl', () => {
 
 describe('memberFromSupabaseUser', () => {
   it('signs a GitHub identity in exactly as FORGE’s own GitHub sign-in', () => {
-    expect(memberFromSupabaseUser({ identities: [GITHUB_IDENTITY] })).toEqual({
+    expect(memberFromSupabaseUser({ identities: [GITHUB_IDENTITY] }, 'github')).toEqual({
       provider: 'github',
       sub: '583231',
       login: 'octocat',
@@ -134,12 +134,30 @@ describe('memberFromSupabaseUser', () => {
     });
   });
 
-  it('prefers GitHub when the account has both', () => {
-    expect(memberFromSupabaseUser({ identities: [DISCORD_IDENTITY, GITHUB_IDENTITY] }).sub).toBe('583231');
+  it('signs in with the provider the member chose, whatever else the account links', () => {
+    const both = { identities: [DISCORD_IDENTITY, GITHUB_IDENTITY] };
+    expect(memberFromSupabaseUser(both, 'github').sub).toBe('583231');
+    expect(memberFromSupabaseUser(both, 'discord').sub).toBe('discord:80351110224678912');
+  });
+
+  it('refuses a choice the account has no identity for, rather than using another one', () => {
+    expect(() => memberFromSupabaseUser({ identities: [GITHUB_IDENTITY] }, 'discord')).toThrow(
+      expect.objectContaining({ code: 'supabase_user_failed' }),
+    );
+    expect(() => memberFromSupabaseUser({ identities: [DISCORD_IDENTITY] }, 'github')).toThrow(
+      expect.objectContaining({ code: 'supabase_user_failed' }),
+    );
+  });
+
+  it('a Discord choice with an unverified email is refused even beside a GitHub identity', () => {
+    const unverified = { provider: 'discord', identity_data: { ...DISCORD_IDENTITY.identity_data, email_verified: false } };
+    expect(() => memberFromSupabaseUser({ identities: [unverified, GITHUB_IDENTITY] }, 'discord')).toThrow(
+      expect.objectContaining({ code: 'supabase_email_unverified' }),
+    );
   });
 
   it('keys a Discord identity discord:<id> with a d. handle', () => {
-    const member = memberFromSupabaseUser({ identities: [DISCORD_IDENTITY] });
+    const member = memberFromSupabaseUser({ identities: [DISCORD_IDENTITY] }, 'discord');
     expect(member.provider).toBe('discord');
     expect(member.sub).toBe('discord:80351110224678912');
     expect(member.login).toBe(discordHandle('Nelly Furtado', '80351110224678912'));
@@ -150,7 +168,7 @@ describe('memberFromSupabaseUser', () => {
 
   it('falls back from global_name to full_name, and to `member` with no usable name', () => {
     const noGlobal = { provider: 'discord', identity_data: { provider_id: '42', full_name: 'Zoë Q', avatar_url: 'http://x' } };
-    const member = memberFromSupabaseUser({ identities: [noGlobal] });
+    const member = memberFromSupabaseUser({ identities: [noGlobal] }, 'discord');
     expect(member.name).toBe('Zoë Q');
     expect(member.login).toMatch(/^d\.zoe-q-[0-9a-z]{8}$/);
     expect(member.avatarUrl).toBeNull();
@@ -160,14 +178,14 @@ describe('memberFromSupabaseUser', () => {
 
   it('refuses a Discord identity whose email is unverified', () => {
     const unverified = { provider: 'discord', identity_data: { ...DISCORD_IDENTITY.identity_data, email_verified: false } };
-    expect(() => memberFromSupabaseUser({ identities: [unverified] })).toThrow(
+    expect(() => memberFromSupabaseUser({ identities: [unverified] }, 'discord')).toThrow(
       expect.objectContaining({ code: 'supabase_email_unverified' }),
     );
   });
 
   it('never asks GitHub about email', () => {
     const github = { provider: 'github', identity_data: { ...GITHUB_IDENTITY.identity_data, email_verified: false } };
-    expect(memberFromSupabaseUser({ identities: [github] }).sub).toBe('583231');
+    expect(memberFromSupabaseUser({ identities: [github] }, 'github').sub).toBe('583231');
   });
 
   it.each([
@@ -179,12 +197,13 @@ describe('memberFromSupabaseUser', () => {
     [{ identities: [{ provider: 'github', identity_data: { provider_id: '583231', user_name: '-bad-' } }] }],
     [{ identities: [{ provider: 'discord', identity_data: { provider_id: 'x9' } }] }],
   ])('refuses a user with no readable identity: %j', (user) => {
-    expect(() => memberFromSupabaseUser(user)).toThrow(expect.objectContaining({ code: 'supabase_user_failed' }));
+    expect(() => memberFromSupabaseUser(user, 'github')).toThrow(expect.objectContaining({ code: 'supabase_user_failed' }));
+    expect(() => memberFromSupabaseUser(user, 'discord')).toThrow(expect.objectContaining({ code: 'supabase_user_failed' }));
   });
 
   it('reads the GitHub login from preferred_username and the id from sub when that is all there is', () => {
     const github = { provider: 'github', identity_data: { sub: '583231', preferred_username: 'octocat' } };
-    expect(memberFromSupabaseUser({ identities: [github] })).toMatchObject({ sub: '583231', login: 'octocat', name: null });
+    expect(memberFromSupabaseUser({ identities: [github] }, 'github')).toMatchObject({ sub: '583231', login: 'octocat', name: null });
   });
 });
 
@@ -194,7 +213,7 @@ describe('exchangeSupabaseCode', () => {
       () => json({ access_token: TOKEN, refresh_token: 'r', user: { identities: [GITHUB_IDENTITY] } }),
       () => new Response(null, { status: 204 }),
     ]);
-    const member = await exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, fetchImpl });
+    const member = await exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, provider: 'github', fetchImpl });
     expect(member.sub).toBe('583231');
     expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toBe(`${URL_}/auth/v1/token?grant_type=pkce`);
@@ -207,7 +226,7 @@ describe('exchangeSupabaseCode', () => {
 
   it('still signs out when the user can’t be read, and never leaks the code or token', async () => {
     const { fetchImpl, calls } = fakeFetch([() => json({ access_token: TOKEN, user: { identities: [] } }), () => json({})]);
-    const error = await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, fetchImpl }));
+    const error = await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, provider: 'github', fetchImpl }));
     expect(error.code).toBe('supabase_user_failed');
     expect(calls).toHaveLength(2);
     expect(error.message).not.toContain(CODE);
@@ -219,7 +238,7 @@ describe('exchangeSupabaseCode', () => {
       if (url.includes('/logout')) throw new Error('offline');
       return json({ access_token: TOKEN, user: { identities: [DISCORD_IDENTITY] } });
     };
-    const member = await exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, fetchImpl });
+    const member = await exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, provider: 'discord', fetchImpl });
     expect(member.provider).toBe('discord');
   });
 
@@ -230,17 +249,17 @@ describe('exchangeSupabaseCode', () => {
     ['not JSON', () => new Response('<html>', { status: 200 })],
   ])('refuses %s as supabase_exchange_failed', async (_label, respond) => {
     const { fetchImpl } = fakeFetch([respond]);
-    const error = await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, fetchImpl }));
+    const error = await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: VERIFIER, provider: 'github', fetchImpl }));
     expect(error.code).toBe('supabase_exchange_failed');
     expect(error.message).not.toContain(CODE);
   });
 
   it('refuses an empty code or verifier without calling out', async () => {
     const { fetchImpl, calls } = fakeFetch([]);
-    expect((await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: '', codeVerifier: VERIFIER, fetchImpl }))).code).toBe(
+    expect((await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: '', codeVerifier: VERIFIER, provider: 'github', fetchImpl }))).code).toBe(
       'supabase_exchange_failed',
     );
-    expect((await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: '', fetchImpl }))).code).toBe(
+    expect((await failure(exchangeSupabaseCode({ url: URL_, anonKey: ANON, code: CODE, codeVerifier: '', provider: 'github', fetchImpl }))).code).toBe(
       'supabase_exchange_failed',
     );
     expect(calls).toHaveLength(0);
@@ -270,15 +289,25 @@ describe('Discord members in sessions, assertions and transactions', () => {
     await expect(mintApiAssertion({ sub: DISCORD.sub, login: 'octocat' }, SECRET, { now: NOW })).rejects.toThrow(AuthError);
   });
 
-  it('round-trips a supabase attempt, which carries nothing else', async () => {
-    const sealed = await sealTransaction({ state: STATE, verifier: VERIFIER, next: '/propose', purpose: 'supabase' }, SECRET, { now: NOW });
-    const opened = await openTransaction(sealed, [SECRET], { now: NOW + 10 });
-    expect(opened).toMatchObject({ state: STATE, verifier: VERIFIER, next: '/propose', purpose: 'supabase' });
-    const mixed = await sealTransaction(
-      { state: STATE, verifier: VERIFIER, next: '/', purpose: 'supabase', taskId: 3 } as never,
-      SECRET,
-      { now: NOW },
-    ).catch(() => null);
-    if (mixed !== null) expect(await openTransaction(mixed, [SECRET], { now: NOW + 10 })).toBeNull();
+  it('round-trips a supabase attempt with the provider chosen, and nothing else', async () => {
+    for (const provider of ['github', 'discord'] as const) {
+      const sealed = await sealTransaction({ state: STATE, verifier: VERIFIER, next: '/propose', purpose: 'supabase', provider }, SECRET, { now: NOW });
+      const opened = await openTransaction(sealed, [SECRET], { now: NOW + 10 });
+      expect(opened).toMatchObject({ state: STATE, verifier: VERIFIER, next: '/propose', purpose: 'supabase', provider });
+    }
+    await expect(
+      sealTransaction({ state: STATE, verifier: VERIFIER, next: '/', purpose: 'supabase', provider: 'github', taskId: 3 } as never, SECRET, { now: NOW }),
+    ).rejects.toThrow(AuthError);
+  });
+
+  it.each([
+    ['a supabase attempt with no provider', { purpose: 'supabase' }],
+    ['a supabase attempt naming google', { purpose: 'supabase', provider: 'google' }],
+    ['a GitHub sign-in naming a provider', { provider: 'github' }],
+    ['a Google attempt naming a provider', { purpose: 'google', provider: 'discord' }],
+  ])('refuses %s', async (_label, extra) => {
+    await expect(
+      sealTransaction({ state: STATE, verifier: VERIFIER, next: '/', ...extra } as never, SECRET, { now: NOW }),
+    ).rejects.toThrow(AuthError);
   });
 });
