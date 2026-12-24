@@ -181,19 +181,6 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(lower.replace(/:\d+$/, ''));
 }
 
-/** The scopes the consent screen's can and can't lists describe: `forge.tasks`, the only one there is. */
-export const DESCRIBED_SCOPES: ReadonlySet<string> = new Set(['forge.tasks']);
-
-/**
- * Whether the consent screen describes everything in `scopes` (the API's
- * `AuthorizeCheck.scopes`). A scope it can't put into words must never be
- * granted by a screen that doesn't mention it, so anything else means no
- * consent screen at all until the web learns to describe it.
- */
-export function scopesDescribed(scopes: readonly string[]): boolean {
-  return scopes.every((scope) => DESCRIBED_SCOPES.has(scope));
-}
-
 /**
  * Characters that can hide or reorder what a name appears to say: controls,
  * zero-width characters, bidi overrides and isolates, invisible fillers and

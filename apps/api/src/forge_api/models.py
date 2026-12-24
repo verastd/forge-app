@@ -271,6 +271,7 @@ class FlagConfig(BaseModel):
     # The Upland Ledger gateway (/api/ledger/*): an allowlist of reads, and the analytics
     # query, forwarded to the ledger at UPLAND_LEDGER_URL.
     upland_ledger: bool
+    creator_studio: bool
 
 
 class TaskSelection(BaseModel):
@@ -541,6 +542,7 @@ class SavedCredentialList(BaseModel):
 
 class ConnectedAgent(BaseModel):
     id: str
+    scopes: list[str] = Field(default_factory=lambda: ["forge.tasks"])
     clientName: str  # self-declared by the client: untrusted text
     redirectHost: str
     connectedAt: str

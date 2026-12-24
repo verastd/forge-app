@@ -55,6 +55,7 @@ DEFAULT_FLAGS: dict[str, bool] = {
     "house_spec": False,
     "lobby_avatars": False,
     "upland_ledger": False,
+    "creator_studio": False,
 }
 
 logger = logging.getLogger(__name__)

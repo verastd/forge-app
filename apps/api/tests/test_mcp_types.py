@@ -12,7 +12,9 @@ from forge_api.services.state import get_state_db
 
 
 def test_the_seam_has_exactly_the_contract_fields() -> None:
-    assert [f.name for f in fields(ToolContext)] == ["identity", "db"]
+    assert [f.name for f in fields(ToolContext)] == [
+        "identity", "db", "job_id", "studio_origin", "grant_id", "scopes",
+    ]
     assert [f.name for f in fields(ToolOutput)] == ["text", "structured"]
     assert [f.name for f in fields(ToolDef)] == [
         "name",
@@ -47,6 +49,8 @@ def _forge_task(ctx: ToolContext, args: dict[str, str]) -> list[dict[str, Any]]:
 
 def test_a_fake_tool_and_prompt_run_through_the_seam() -> None:
     ctx = ToolContext(identity=Identity(sub="1001", login="octo-contributor"), db=get_state_db())
+    assert ctx.job_id is ctx.grant_id is ctx.studio_origin is None
+    assert ctx.scopes == frozenset()
     tool = ToolDef(
         name="whoami",
         title="Who am I",

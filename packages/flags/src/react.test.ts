@@ -50,6 +50,7 @@ const ALL_ON: FlagConfig = {
   house_spec: true,
   lobby_avatars: true,
   upland_ledger: true,
+  creator_studio: false,
 };
 
 function json(body: unknown, status = 200): Response {

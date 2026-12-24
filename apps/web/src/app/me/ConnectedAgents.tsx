@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ConnectedAgentList } from '@forge/shared';
 
 import { disconnectAgent, errorCode, fetchConnectedAgents } from '../../lib/api';
+import { connectionAccess } from '../../lib/connector-permissions';
 import { formatDate } from '../../lib/format';
 import { CONNECT_PATH, describeTaskError, plainText } from '../../lib/handoff';
 import styles from './me.module.css';
@@ -113,8 +114,7 @@ export function ConnectedAgents({ practice }: { practice: boolean }) {
         No agents are connected yet.{' '}
         <Link href={CONNECT_PATH} className={styles.link}>
           Connect your agent to FORGE
-        </Link>{' '}
-        once and it can pick up tasks and report progress by itself.
+        </Link>.
       </p>
     );
   } else {
@@ -126,6 +126,7 @@ export function ConnectedAgents({ practice }: { practice: boolean }) {
             <li key={agent.id} className={styles.item}>
               <div className={styles.itemText}>
                 <p className={styles.itemName}>{name}</p>
+                <p>{connectionAccess(agent.scopes)}</p>
                 <p className="faint">
                   Sends you back to {plainText(agent.redirectHost, 120)} · connected{' '}
                   {formatDate(agent.connectedAt)} ·{' '}

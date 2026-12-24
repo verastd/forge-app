@@ -33,6 +33,9 @@
       },
       "upland_ledger": {
         "type": "boolean"
+      },
+      "creator_studio": {
+        "type": "boolean"
       }
     },
     "TaskCard": {
@@ -657,6 +660,13 @@
     "ConnectedAgent": {
       "id": {
         "type": "string"
+      },
+      "scopes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "optional": true
       },
       "clientName": {
         "type": "string"

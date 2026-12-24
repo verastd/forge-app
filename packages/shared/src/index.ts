@@ -28,6 +28,7 @@ export const FLAG_NAMES = [
   'house_spec',
   'lobby_avatars',
   'upland_ledger',
+  'creator_studio',
 ] as const;
 export type FlagName = (typeof FLAG_NAMES)[number];
 
@@ -56,6 +57,7 @@ export const FlagConfigSchema = z.object({
    * forwards an allowlist of reads (and the analytics query) to the ledger behind it.
    */
   upland_ledger: z.boolean(),
+  creator_studio: z.boolean(),
 });
 export type FlagConfig = z.infer<typeof FlagConfigSchema>;
 
@@ -519,6 +521,8 @@ export type SavedCredentialList = z.infer<typeof SavedCredentialListSchema>;
 
 export const ConnectedAgentSchema = z.object({
   id: z.string(),
+  /** Older connector APIs returned task grants without this field. */
+  scopes: z.array(z.string()).optional(),
   /** Self-declared by the client: untrusted, render as text. */
   clientName: z.string(),
   redirectHost: z.string(),
