@@ -261,7 +261,11 @@ test('a keyboard Tab into the directory shows it, for as long as focus is in it'
   // The heading block never shows on the wall.
   await expectOutOfSight(headingBlock(page));
 
-  // On to the Propose card, still in it; then out of it, and it steps out of sight again.
+  // On to the app's "Suggest a change" link and then the Propose card, still in it; then out of
+  // it, and it steps out of sight again.
+  await page.keyboard.press('Tab');
+  await expect(directory.getByRole('link', { name: /^Suggest a change to / })).toBeFocused();
+  await expectInSight(directory);
   await page.keyboard.press('Tab');
   await expect(directory.getByRole('link', { name: /Propose the next app/ })).toBeFocused();
   await expectInSight(directory);
