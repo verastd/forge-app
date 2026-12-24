@@ -100,7 +100,8 @@ export function IssuePrep({ proposalId, draft, spec }: { proposalId: number; dra
           {copy === 'copying' ? 'Copying…' : copy === 'copied' ? 'Copied' : 'Copy issue text'}
         </button>
       </div>
-      <p role="status" className="faint">
+      {/* Announced politely, but not a second status region beside the panel's own outcome line. */}
+      <p aria-live="polite" className="faint">
         {copy === 'copied' && 'The issue text is on your clipboard.'}
         {copy === 'failed' && "Couldn't copy here: the text above is selected, so copy it by hand."}
         {copy === 'idle' && !prepared.bodyInUrl && 'The text is too long for the link: paste it into the form from here.'}
